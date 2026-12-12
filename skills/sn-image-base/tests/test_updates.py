@@ -223,6 +223,25 @@ class CacheTests(unittest.TestCase):
             **kwargs,
         )
 
+    def test_denied_cache_creation_stops_after_one_attempt(self) -> None:
+        # Windows can report a writable directory even when file creation is denied.
+        with (
+            patch.object(tempfile, "TMP_MAX", 3),
+            patch.object(updates.os, "access", return_value=True),
+            patch.object(updates.os, "open", side_effect=PermissionError) as create,
+        ):
+            self.assertFalse(updates._write_cache_file(self.cache, {"checked_at": 100}))
+        self.assertEqual(create.call_count, 1)
+        self.assertEqual(list(self.cache.parent.iterdir()), [])
+
+    def test_failed_replace_preserves_previous_cache_and_cleans_up(self) -> None:
+        previous = {"checked_at": 100}
+        self.assertTrue(updates._write_cache_file(self.cache, previous))
+        with patch.object(updates.os, "replace", side_effect=PermissionError):
+            self.assertFalse(updates._write_cache_file(self.cache, {"checked_at": 200}))
+        self.assertEqual(updates._read_cache(self.cache), previous)
+        self.assertEqual(list(self.cache.parent.iterdir()), [self.cache])
+
     def test_notice_is_deduplicated_and_force_check_repeats_it(self) -> None:
         with patch.object(
             updates, "fetch_latest_release", return_value=self.release

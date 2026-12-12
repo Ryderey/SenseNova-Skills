@@ -444,6 +444,17 @@ class SensenovaRequestTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(payload["response_format"], "b64_json")
         self.assertFalse(payload["watermark"])
 
+    async def test_negative_prompt_is_merged_once_in_sensenova_payload(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            for i, (negative, expected) in enumerate(
+                [("  水印, blur  ", "大雪\nAvoid: 水印, blur"), ("  ", "大雪")]
+            ):
+                await self.client.generate(
+                    "大雪", negative_prompt=negative, output_path=Path(temp_dir) / f"{i}.png"
+                )
+                self.assertEqual(self.requests[i]["prompt"], expected)
+                self.assertNotIn("negative_prompt", self.requests[i])
+
     async def test_generation_auto_size_and_default_ratio(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             auto = await self.client.generate(
@@ -676,8 +687,23 @@ class FallbackMatrixTests(unittest.TestCase):
                 "1",
             ]
         )
-        with self.assertRaisesRegex(ValueError, "--negative-prompt.*--poll-interval"):
+        with (
+            patch.object(sn_agent_runner.global_configs, "SN_IMAGE_GEN_MODEL_TYPE", "sensenova"),
+            self.assertRaisesRegex(ValueError, "backend: --seed, --unet-name, --poll-interval"),
+        ):
             sn_agent_runner._reject_unsupported_generation_options(args)
+
+    def test_negative_prompt_still_rejected_for_other_backends(self) -> None:
+        args = sn_agent_runner.build_parser().parse_args(
+            ["sn-image-generate", "--prompt", "draw", "--negative-prompt", "blur"]
+        )
+        for backend in ("nano-banana", "openai-image"):
+            with (
+                self.subTest(backend=backend),
+                patch.object(sn_agent_runner.global_configs, "SN_IMAGE_GEN_MODEL_TYPE", backend),
+                self.assertRaisesRegex(ValueError, "--negative-prompt"),
+            ):
+                sn_agent_runner._reject_unsupported_generation_options(args)
 
     def test_runner_normalizes_optional_backend_metadata(self) -> None:
         result = sn_agent_runner._normalize_image_result(
@@ -811,6 +837,8 @@ class RunnerGuardTests(unittest.IsolatedAsyncioTestCase):
                 "sn-image-generate",
                 "--prompt",
                 "draw",
+                "--negative-prompt",
+                "blur",
                 "--image-format",
                 "webp",
                 "--response-format",
@@ -863,6 +891,9 @@ class RunnerGuardTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(exit_code, 0)
         self.assertTrue(result["fallback_used"])
+        for call in client.generate.await_args_list:
+            self.assertEqual(call.kwargs["prompt"], "draw")
+            self.assertEqual(call.kwargs["negative_prompt"], "blur")
         fallback_options = client.generate.await_args_list[1].kwargs
         self.assertEqual(fallback_options["output_format"], "webp")
         self.assertEqual(fallback_options["response_format"], "url")

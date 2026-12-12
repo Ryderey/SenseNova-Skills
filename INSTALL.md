@@ -90,7 +90,17 @@ Copy or symlink exactly the five directories under `skills/` into the host's ski
 
 Restart or reload the host so it discovers updated `SKILL.md` files. No PPT, search, research, data-analysis, or Workbench runtime is required by this branch.
 
-If the host can only use its own Python, install the requirements with that interpreter and run Doctor with the same interpreter.
+For a copied installation, create one shared uv environment in the installed `sn-image-base` directory. Skip the checkout setup if you only use the copy. A symlink installation can reuse the checkout environment. If the host supplies a fixed interpreter, configure it once and use that same interpreter for Doctor and all scripts.
+
+From the host's skills directory, run the following once if the shared environment is absent. On Windows replace `bin/python` with `Scripts/python.exe`.
+
+```bash
+uv venv --python 3.12 sn-image-base/.venv
+uv pip install --python sn-image-base/.venv/bin/python -r sn-image-base/requirements.txt
+sn-image-base/.venv/bin/python -B sn-image-doctor/scripts/check_environment.py --verbose
+```
+
+Use the absolute interpreter path reported by Doctor across projects. No activation or repeat installation is needed.
 
 ## Update installed skills
 
@@ -115,7 +125,7 @@ Update according to the installation method:
 - **Git clone on the default branch:** run `git pull --ff-only` in the clone.
 - **Git clone pinned to a tag:** run `git fetch --tags`, then `git checkout v<new-version>`.
 - **Symlink install:** update the source repository behind the symlink, then reload the host.
-- **Copied install:** download the new Release, back up and replace `sn-image-base`, `sn-image-doctor`, `sn-infographic`, `sn-image-imitate`, and `sn-image-resume`. Preserve `.env` and custom configuration, then reload the host.
+- **Copied install:** download the new Release, back up and replace `sn-image-base`, `sn-image-doctor`, `sn-infographic`, `sn-image-imitate`, and `sn-image-resume`. Keep `sn-image-base/.venv` at the same path, preserve `.env` and custom configuration, then reload the host.
 
 Ordinary updates show `UPDATE INFO`; suggested updates show `UPDATE RECOMMENDED`. A required release, a local version below `min_supported_version`, or any configured model (including fallback, text, and vision) marked retired stops the affected command with exit code 3 and prints the reason every time. Update the bundle and reload the host before continuing.
 

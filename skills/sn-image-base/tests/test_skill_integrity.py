@@ -633,7 +633,7 @@ class DoctorTests(unittest.TestCase):
         output = result.stdout + result.stderr
         self.assertEqual(result.returncode, 0, output)
         self.assertIn("custom-u1.5-model", output)
-        self.assertIn(str(Path(sys.executable).resolve()), output)
+        self.assertIn(str(Path(sys.executable).absolute()), output)
 
     def test_invalid_base_url_is_reported_without_a_traceback(self) -> None:
         env = os.environ.copy()

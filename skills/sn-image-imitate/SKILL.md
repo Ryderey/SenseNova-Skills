@@ -3,7 +3,7 @@ name: sn-image-imitate
 description: Recreate a supplied reference image's style and layout with new user content using SenseNova. Use for “SenseNova 技能” requests involving 仿图、参考图重做、照图改版、风格模仿、保留版式换内容或以图改图. Apply when a reference image defines the target layout or visual direction.
 metadata:
   project: SenseNova-Skills
-  version: 1.1.0
+  version: 1.1.1
   tier: 1
   category: image-visualization
   priority: 8

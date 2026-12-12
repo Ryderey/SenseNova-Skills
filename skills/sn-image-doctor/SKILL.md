@@ -3,7 +3,7 @@ name: sn-image-doctor
 description: Diagnose the five-skill SenseNova image installation, Python dependencies, API key, the U1.6 Lite model, image endpoints, dimension rules, no-watermark default, optional external text/vision adapters, and repository release updates.
 metadata:
   project: SenseNova-Skills
-  version: 1.1.0
+  version: 1.1.1
   tier: 0
   category: diagnostics
   user_visible: true
@@ -13,7 +13,7 @@ metadata:
 
 ## Runtime paths
 
-Resolve `DOCTOR_SKILL_DIR` as the absolute directory containing this `SKILL.md`. Resolve `DOCTOR` as `DOCTOR_SKILL_DIR/scripts/check_environment.py` and `BASE_REQUIREMENTS` as the sibling `sn-image-base/requirements.txt`. Run it with the Python interpreter the host will use for image work; try the repository `.venv` interpreter first when present. Use absolute paths regardless of the current working directory. These are logical path names, not environment variables; never ask the user to configure them.
+Resolve `DOCTOR_SKILL_DIR` as the absolute directory containing this `SKILL.md`. Resolve `DOCTOR` as `DOCTOR_SKILL_DIR/scripts/check_environment.py`. Follow the [shared environment instructions](../sn-image-base/SKILL.md#shared-python-environment). Prefer the sibling `sn-image-base/.venv` and run Doctor with the same absolute interpreter as Runner. Use absolute paths regardless of the current working directory. These are logical path names, not environment variables; never ask the user to configure them.
 
 Run this before generation when installation or configuration is uncertain:
 
@@ -46,11 +46,7 @@ The output shows the installed and latest versions, release notes, and the updat
 
 If the image API key check fails, follow `sn-image-base`'s **Credential discovery** order immediately: process environment, then Windows User/Machine persistent environment or Linux/macOS `~/.bashrc`, `~/.zshrc`, and project `.env`. Do not search unrelated config, JSON, or session files, and never print the key. After finding a persistent value, inject it and rerun the doctor in the same shell invocation, or restart the host so a new process inherits it.
 
-To install dependencies:
-
-```bash
-"<absolute PYTHON path>" -B -m pip install -r "<absolute BASE_REQUIREMENTS path>"
-```
+If packages are missing, verify the interpreter path first. Use the shared environment setup above only for missing or incompatible dependencies. Reuse a healthy installation across sessions.
 
 Minimal image configuration:
 

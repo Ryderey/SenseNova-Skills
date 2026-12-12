@@ -8,7 +8,9 @@ The current SenseNova image model is `sensenova-u1.6-lite`; it is the only image
 
 Required: exactly one of inline `--prompt` or UTF-8 `--prompt-path`.
 
-Compatibility parameters retained: `--image-size`, `--aspect-ratio`, `--api-key`, `--base-url`, `--timeout`, `--insecure`, `--save-path`, `--output-format`. Legacy `--negative-prompt`, `--seed`, `--unet-name`, and `--poll-interval` flags are parsed but fail clearly because the current backends do not implement them; express visual constraints in `--prompt`.
+Compatibility parameters retained: `--image-size`, `--aspect-ratio`, `--api-key`, `--base-url`, `--timeout`, `--insecure`, `--save-path`, `--output-format`. The CLI rejects `--seed`, `--unet-name`, and `--poll-interval`.
+
+For SenseNova generation, `--negative-prompt` appends nonblank constraints as an `Avoid:` line to the inline or file prompt. Both primary and fallback requests use this text. The request contains no separate `negative_prompt` field. Other backends reject this flag.
 
 Additive parameters: `--model`, `--fallback-model`, `--no-fallback`, `--watermark` / `--no-watermark`, `--self-correction` / `--no-self-correction`, `--prompt-extend` / `--no-prompt-extend`, `--response-format`, `--image-format`.
 

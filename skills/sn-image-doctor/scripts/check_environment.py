@@ -87,7 +87,8 @@ def check_installation(verbose: bool) -> bool:
 def check_dependencies(verbose: bool) -> bool:
     print("[2/4] Checking Python runtime and dependencies...")
     ok = sys.version_info >= (3, 9)
-    executable = Path(sys.executable).resolve()
+    # Resolving a venv symlink can point callers back to the system interpreter.
+    executable = Path(sys.executable).absolute()
     print(
         f"  {'[OK]' if ok else '[FAIL]'} Python "
         f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro} ({executable})"
@@ -103,7 +104,7 @@ def check_dependencies(verbose: bool) -> bool:
     ]
     if missing:
         print(f"  [FAIL] Missing packages: {', '.join(missing)}")
-        print("  Run: python -m pip install -r skills/sn-image-base/requirements.txt")
+        print(f"  Check the shared interpreter first. See {BASE_SKILL_DIR / 'SKILL.md'} for setup.")
         return False
     if verbose:
         for name in package_imports:

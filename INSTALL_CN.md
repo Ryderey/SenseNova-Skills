@@ -90,7 +90,17 @@ python skills/sn-image-doctor/scripts/check_environment.py --verbose
 
 重启或刷新宿主，使其重新发现 `SKILL.md`。本分支不需要 PPT、搜索、研究、数据分析或 Workbench 运行时。
 
-如果宿主只能使用自己的 Python，请使用该解释器重新执行依赖安装命令，再用同一个解释器运行 Doctor。
+仅使用复制安装时，可跳过仓库根目录的虚拟环境配置，在安装后的 `sn-image-base` 下创建一个共享 uv 环境。软链接安装可复用源仓库环境。宿主限定解释器时，在该环境配置一次依赖，所有脚本和 Doctor 都使用该解释器。
+
+仅当共享环境不存在时，在宿主的技能目录执行一次以下命令。Windows 下将 `bin/python` 换为 `Scripts/python.exe`。
+
+```bash
+uv venv --python 3.12 sn-image-base/.venv
+uv pip install --python sn-image-base/.venv/bin/python -r sn-image-base/requirements.txt
+sn-image-base/.venv/bin/python -B sn-image-doctor/scripts/check_environment.py --verbose
+```
+
+各项目直接使用 Doctor 显示的解释器绝对路径，无需激活或重新安装。
 
 ## 更新已安装技能
 
@@ -115,7 +125,7 @@ python skills/sn-image-base/scripts/sn_agent_runner.py sn-check-update
 - **Git 克隆（默认分支）**：在克隆目录执行 `git pull --ff-only`。
 - **Git 克隆（固定 tag）**：执行 `git fetch --tags`，再 `git checkout v<新版本>`。
 - **软链接安装**：更新软链接指向的源仓库，然后刷新宿主。
-- **复制安装**：下载新 Release，备份并替换 `sn-image-base`、`sn-image-doctor`、`sn-infographic`、`sn-image-imitate`、`sn-image-resume` 五个目录；保留 `.env` 和自定义配置，然后刷新宿主。
+- **复制安装**：下载新 Release，备份并替换 `sn-image-base`、`sn-image-doctor`、`sn-infographic`、`sn-image-imitate`、`sn-image-resume` 五个目录；原位保留 `sn-image-base/.venv`、`.env` 和自定义配置，然后刷新宿主。
 
 普通更新显示 `UPDATE INFO`，建议更新显示 `UPDATE RECOMMENDED`。如果更新被标记为必需、本地版本低于最低支持版本，或任一当前配置模型（包括回退、文本和视觉模型）已在发布清单中标记为下线，相关命令会以退出码 3 停止，并每次都显示原因。完成更新并刷新宿主后再继续。
 

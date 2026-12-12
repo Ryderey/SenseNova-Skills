@@ -40,13 +40,14 @@ The runtime uses existing process values first, then the file selected by `SN_EN
 The following commands assume you have created and activated a virtual environment using the [installation guide](../INSTALL.md), and `python` refers to the interpreter used to install dependencies. If it is not activated, use that interpreter's absolute path instead. The Agent host must use the same interpreter.
 
 ```bash
-python -m pip install -r skills/sn-image-base/requirements.txt
 python skills/sn-image-doctor/scripts/check_environment.py --verbose
 ```
 
 The host must use the same Python interpreter that passes this check. Doctor validates local configuration offline and can also check the repository Release; add `--require-edit` for native editing workflows.
 
 ## Generate
+
+SenseNova generation accepts `--negative-prompt` with either `--prompt` or `--prompt-path`. The runtime appends nonblank constraints on a new `Avoid:` line. Other backends reject this option.
 
 ```bash
 python skills/sn-image-base/scripts/sn_agent_runner.py sn-image-generate \

@@ -40,13 +40,14 @@ SN_IMAGE_GEN_FALLBACK_MODEL=
 以下命令假定已按[安装说明](../INSTALL_CN.md)创建并激活虚拟环境，`python` 指向安装依赖时使用的解释器。若未激活，请使用该解释器的绝对路径；Agent 宿主也须使用同一解释器。
 
 ```bash
-python -m pip install -r skills/sn-image-base/requirements.txt
 python skills/sn-image-doctor/scripts/check_environment.py --verbose
 ```
 
 宿主必须使用这里通过检查的同一个 Python。Doctor 的本地配置检查离线执行，默认还会检查仓库 Release；可用 `--no-update-check` 关闭。原生编辑任务可加 `--require-edit`。
 
 ## 文生图
+
+SenseNova 文生图支持 `--negative-prompt`。运行时把非空约束以 `Avoid:` 开头另起一行追加到主提示词，兼容 `--prompt` 和 `--prompt-path`。其他后端会拒绝此参数。
 
 ```bash
 python skills/sn-image-base/scripts/sn_agent_runner.py sn-image-generate \

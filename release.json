@@ -1,10 +1,10 @@
 {
   "schema_version": 1,
-  "version": "1.1.0",
+  "version": "1.1.1",
   "min_supported_version": "1.0.0",
   "update_required": false,
   "severity": "recommended",
-  "summary": "Add repository release checks and migrate the image runtime to SenseNova U1.6 Lite.",
+  "summary": "Prevent update cache stalls on Windows, reuse shared skill environments and support negative prompts in SenseNova generation.",
   "release_notes": "https://github.com/Ryderey/SenseNova-Skills/releases",
   "retired_models": [
     {

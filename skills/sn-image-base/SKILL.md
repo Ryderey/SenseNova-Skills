@@ -3,7 +3,7 @@ name: sn-image-base
 description: Shared SenseNova U1.6 runtime for generation and native image editing. Use directly for “SenseNova 技能” requests to combine, merge, or collage multiple supplied images, including 图片合成、多图合成、图片融合、多图融合、融图或拼图; also use it as the backend for other SenseNova image skills.
 metadata:
   project: SenseNova-Skills
-  version: 1.1.0
+  version: 1.1.1
   tier: 0
   category: image-runtime
   user_visible: false
@@ -15,7 +15,7 @@ Use `scripts/sn_agent_runner.py` as the stable CLI. It preserves the original `s
 
 ## Runtime paths
 
-Resolve `BASE_SKILL_DIR` as the absolute directory containing this `SKILL.md`. Resolve `RUNNER` as `BASE_SKILL_DIR/scripts/sn_agent_runner.py`, `MANAGER` as `BASE_SKILL_DIR/scripts/sn_task_files.py`, and `REQUIREMENTS` as `BASE_SKILL_DIR/requirements.txt`. Resolve `PYTHON` as the same interpreter that passes `sn-image-doctor`; prefer the repository `.venv` interpreter when it exists and has the required packages. Use absolute paths regardless of the current working directory, and never assume the host inherited a previously activated shell environment. On PowerShell, invoke a quoted executable path with the call operator (`& "<absolute PYTHON path>" ...`); on POSIX shells, execute the quoted path directly. These are logical path names, not environment variables; never ask the user to configure them.
+Resolve `BASE_SKILL_DIR` as the absolute directory containing this `SKILL.md`. Resolve `RUNNER` as `BASE_SKILL_DIR/scripts/sn_agent_runner.py`, `MANAGER` as `BASE_SKILL_DIR/scripts/sn_task_files.py`, and `REQUIREMENTS` as `BASE_SKILL_DIR/requirements.txt`. Resolve `PYTHON` once for all five skills using the shared environment below. Use absolute paths regardless of the current working directory, and never assume the host inherited a previously activated shell environment. On PowerShell, invoke a quoted executable path with the call operator (`& "<absolute PYTHON path>" ...`); on POSIX shells, execute the quoted path directly. These are logical path names, not environment variables; never ask the user to configure them.
 
 ## Runtime policy
 
@@ -35,10 +35,16 @@ Resolve `BASE_SKILL_DIR` as the absolute directory containing this `SKILL.md`. R
 - Run `RUNNER sn-check-update` to force a check. Set `SN_SKILLS_NO_UPDATE_CHECK=1` to disable automatic checks; an explicit `sn-check-update` still works.
 - Release notices use `UPDATE INFO`, `UPDATE RECOMMENDED`, or `UPDATE REQUIRED`. A required release, a version below `min_supported_version`, or any configured model (including fallback, text, and vision) listed as retired blocks the affected command with exit code 3 and always prints the reason. Update the installed bundle and reload the host; never switch models silently.
 
-Install dependencies once:
+## Shared Python environment
+
+Use the interpreter in `BASE_SKILL_DIR/.venv` first. For a checkout or symlink, also support the existing `.venv` at the SenseNova repository root. Otherwise use the host's explicitly configured interpreter. Resolve `Scripts/python.exe` on Windows or `bin/python` on macOS/Linux. Use that same absolute executable for Doctor, Runner, Manager and policy scripts across projects. Never infer it from the task directory or current shell.
+
+Reuse a working environment without activation or installation. Only run the first command when the copied bundle has no environment at its final location. Run the install command only during setup or to repair confirmed dependency issues. Credential and network errors do not require reinstalls.
 
 ```bash
-"<absolute PYTHON path>" -B -m pip install -r "<absolute REQUIREMENTS path>"
+uv venv --python 3.12 "<absolute BASE_SKILL_DIR path>/.venv"
+uv pip install --python "<absolute PYTHON path>" -r "<absolute REQUIREMENTS path>"
+uv pip check --python "<absolute PYTHON path>"
 ```
 
 ## Task files and delivery
@@ -73,6 +79,7 @@ Important options:
 | Option | Default | Meaning |
 |---|---|---|
 | `--prompt` / `--prompt-path` | required | Inline prompt or UTF-8 prompt file; prefer the file form for long or multiline copy |
+| `--negative-prompt` | empty | SenseNova generation appends nonblank constraints to the main prompt as an `Avoid:` line |
 | `--model` | `SN_IMAGE_GEN_MODEL` / `sensenova-u1.6-lite` | Primary image model |
 | `--fallback-model` | `SN_IMAGE_GEN_FALLBACK_MODEL` / empty (off) | Text-to-image fallback; explicit configuration only |
 | `--no-fallback` | false | Disable automatic fallback |

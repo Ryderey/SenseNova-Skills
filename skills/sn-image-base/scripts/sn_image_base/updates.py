@@ -193,17 +193,13 @@ def _write_cache_file(path: Path, value: dict[str, Any]) -> bool:
     try:
         if not _prepare_cache_dir(path.parent):
             return False
-        with tempfile.NamedTemporaryFile(
-            "w",
-            encoding="utf-8",
-            dir=path.parent,
-            prefix=".update-check-",
-            delete=False,
-        ) as handle:
-            temp_path = Path(handle.name)
+        # On Windows tempfile can treat denied writes as name collisions and
+        # retry up to TMP_MAX times. A cache write only needs one attempt.
+        candidate = path.with_name(f".update-check-{os.urandom(16).hex()}")
+        fd = os.open(candidate, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        temp_path = candidate
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
             json.dump(value, handle, ensure_ascii=False)
-        if os.name == "posix":
-            temp_path.chmod(0o600)
         os.replace(temp_path, path)
         return True
     except OSError:

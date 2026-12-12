@@ -103,6 +103,9 @@ class SensenovaText2ImageClient(T2IBaseClient):
             aspect_ratio if auto else (aspect_ratio or DEFAULT_ASPECT_RATIO),
             allow_auto=True,
         )
+        # U1.6 accepts a single prompt. Keep the compatibility flag out of the wire format.
+        if constraints := negative_prompt.strip():
+            prompt = f"{prompt.rstrip()}\nAvoid: {constraints}"
         payload = self.build_payload(
             prompt=prompt,
             model=selected_model,

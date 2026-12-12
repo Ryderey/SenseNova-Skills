@@ -101,7 +101,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--prompt-path",
         help="UTF-8 file containing the image-generation prompt",
     )
-    gen_parser.add_argument("--negative-prompt", default="", help="Negative prompt")
+    gen_parser.add_argument(
+        "--negative-prompt",
+        default="",
+        help="SenseNova only: append constraints to the prompt as an 'Avoid:' line",
+    )
     gen_parser.add_argument(
         "--image-size",
         default="2k",
@@ -343,7 +347,7 @@ def should_fallback_generation(result: dict, *, disabled: bool, fallback_model: 
 
 def _reject_unsupported_generation_options(args: argparse.Namespace) -> None:
     unsupported = []
-    if args.negative_prompt:
+    if args.negative_prompt and global_configs.SN_IMAGE_GEN_MODEL_TYPE != "sensenova":
         unsupported.append("--negative-prompt")
     if args.seed is not None:
         unsupported.append("--seed")
