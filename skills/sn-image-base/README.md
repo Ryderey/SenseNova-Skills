@@ -1,6 +1,6 @@
 # sn-image-base
 
-All five skills use the same [shared environment](SKILL.md#shared-python-environment). A copied installation uses the local `.venv` in this skill directory. A checkout can reuse its repository environment.
+All seven skills use the same [shared environment](SKILL.md#shared-python-environment). A copied installation uses the local `.venv` in this skill directory. A checkout can reuse its repository environment.
 
 Low-level runtime for `sensenova-u1.6-lite` generation and native editing. Default output is watermark-free and saved immediately from `b64_json`; automatic fallback is off by default and can be enabled explicitly with `SN_IMAGE_GEN_FALLBACK_MODEL`.
 

@@ -11,10 +11,9 @@ __pycache__/
 
 # Private process notes, reviews, and probes
 /.tmp/
-/docs/project-review-*.md
-/docs/sn-image-u16-migration-plan_CN.md
-/docs/sn-image-u16-review-2026-11-24_CN.md
-/docs/temporary-file-cleanup-design_CN.md
+/docs/*-review-*.md
+/docs/*-migration-plan*.md
+/docs/*-cleanup-design*.md
 
 # Worktrees (managed by `git worktree`)
 .worktrees/
@@ -34,6 +33,9 @@ deep-research-reports/
 .env
 .env.*
 !.env.example
+# Legacy Studio lock/temp names (old running instances only)
+..env.save.lock
+..env.*.tmp
 
 # Local planning workbook
 SenseNova技能清单.xlsx

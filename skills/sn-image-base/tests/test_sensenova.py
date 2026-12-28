@@ -914,6 +914,91 @@ class RunnerGuardTests(unittest.IsolatedAsyncioTestCase):
             await sn_agent_runner.run_image_edit(args)
 
 
+class RunnerNoRetryAndRatioTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        self.common_patches = [
+            patch.object(sn_agent_runner.global_configs, "SN_IMAGE_GEN_MODEL_TYPE", "sensenova"),
+            patch.object(sn_agent_runner.global_configs, "SN_IMAGE_GEN_API_KEY", "test-key"),
+            patch.object(sn_agent_runner.global_configs, "SN_IMAGE_GEN_BASE_URL", "https://example.test/v1"),
+            patch.object(sn_agent_runner.global_configs, "SN_IMAGE_GEN_MODEL", DEFAULT_MODEL),
+            patch.object(sn_agent_runner.global_configs, "SN_IMAGE_GEN_FALLBACK_MODEL", ""),
+        ]
+        for item in self.common_patches:
+            item.start()
+        self.addCleanup(lambda: [item.stop() for item in reversed(self.common_patches)])
+
+    async def test_no_retry_and_default_max_retries_for_generate_and_edit(self) -> None:
+        for flag, expected in (([], 2), (["--no-retry"], 0)):
+            client = SimpleNamespace(
+                generate=AsyncMock(return_value={"status": "ok", "output": "out.png"}),
+                edit=AsyncMock(return_value={"status": "ok", "output": "out.png"}),
+                aclose=AsyncMock(),
+            )
+            with patch.object(sn_agent_runner, "SensenovaText2ImageClient", return_value=client):
+                gen_args = sn_agent_runner.build_parser().parse_args(
+                    ["sn-image-generate", "--prompt", "draw", *flag]
+                )
+                await sn_agent_runner.run_image_generate(gen_args)
+                self.assertEqual(client.generate.await_args.kwargs["max_retries"], expected)
+                edit_args = sn_agent_runner.build_parser().parse_args(
+                    ["sn-image-edit", "--prompt", "edit", "--images", "a.png", *flag]
+                )
+                await sn_agent_runner.run_image_edit(edit_args)
+                self.assertEqual(client.edit.await_args.kwargs["max_retries"], expected)
+
+    async def test_fallback_branch_honors_no_retry(self) -> None:
+        client = SimpleNamespace(
+            generate=AsyncMock(side_effect=[
+                {"status": "failed", "fallback_eligible": True, "http_status": 503, "error_type": "HTTPError"},
+                {"status": "ok", "output": "out.png"},
+            ]),
+            aclose=AsyncMock(),
+        )
+        with (
+            patch.object(sn_agent_runner.global_configs, "SN_IMAGE_GEN_FALLBACK_MODEL", "sensenova-u1.6-lite-alt"),
+            patch.object(sn_agent_runner, "SensenovaText2ImageClient", return_value=client),
+        ):
+            args = sn_agent_runner.build_parser().parse_args(
+                ["sn-image-generate", "--prompt", "draw", "--no-retry"]
+            )
+            await sn_agent_runner.run_image_generate(args)
+        self.assertEqual(client.generate.await_count, 2)
+        for call in client.generate.await_args_list:
+            self.assertEqual(call.kwargs["max_retries"], 0)
+
+    async def test_client_max_retries_zero_sends_one_http_post_on_503(self) -> None:
+        posts = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            posts.append(request)
+            return httpx.Response(503, json={"error": {"message": "boom"}})
+
+        client = SensenovaText2ImageClient(
+            api_key="test-key", base_url="https://example.test/v1", model=DEFAULT_MODEL
+        )
+        client._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        try:
+            with patch("asyncio.sleep", new=AsyncMock()):
+                result = await client.generate("draw", max_retries=0)
+                self.assertEqual(result["status"], "failed")
+                self.assertEqual(len(posts), 1)
+                await client.generate("draw")
+                self.assertEqual(len(posts), 4)
+        finally:
+            await client.aclose()
+
+    def test_aspect_ratio_accepts_case_integer_ratios_and_rejects_invalid(self) -> None:
+        args = sn_agent_runner.build_parser().parse_args(
+            ["sn-image-generate", "--prompt", "x", "--aspect-ratio", "2560:1600"]
+        )
+        self.assertEqual(args.aspect_ratio, "2560:1600")
+        for bad in ("5:1", "1:5", "0:3"):
+            with self.assertRaises(SystemExit):
+                sn_agent_runner.build_parser().parse_args(
+                    ["sn-image-generate", "--prompt", "x", "--aspect-ratio", bad]
+                )
+
+
 class AnthropicContractTests(unittest.TestCase):
     def test_system_prompt_and_version_use_messages_wire_contract(self) -> None:
         adapter = AnthropicMessagesAdapter(

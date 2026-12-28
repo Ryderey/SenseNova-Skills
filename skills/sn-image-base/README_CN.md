@@ -1,6 +1,6 @@
 # sn-image-base
 
-五个技能[共用一个环境](SKILL.md#shared-python-environment)。复制安装时优先使用本技能目录下的 `.venv`，源码安装可复用仓库根目录的虚拟环境。
+七个技能[共用一个环境](SKILL.md#shared-python-environment)。复制安装时优先使用本技能目录下的 `.venv`，源码安装可复用仓库根目录的虚拟环境。
 
 面向 `sensenova-u1.6-lite` 文生图与原生图片编辑的底层运行时。默认无水印、从 `b64_json` 立即落盘；自动回退默认关闭，可通过 `SN_IMAGE_GEN_FALLBACK_MODEL` 显式开启（仅限规定的可恢复故障）。
 

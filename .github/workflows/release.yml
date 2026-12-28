@@ -113,8 +113,16 @@ jobs:
           fi
       - name: Unit tests
         run: python -m unittest discover -s skills/sn-image-base/tests -p "test_*.py" -v
+      - name: Studio offline tests and catalog validation
+        run: |
+          python -m unittest discover -s skills/sn-image-studio/tests -p "test_*.py" -v
+          python skills/sn-image-studio/scripts/catalog.py validate
+      - name: Layers offline unit tests
+        run: python -m unittest discover -s skills/sn-image-to-layers/tests -p "test_*.py" -v
       - name: Ruff
         run: python -m ruff check --no-cache skills/sn-image-base/scripts skills/sn-image-base/tests skills/sn-image-doctor/scripts
+      - name: Ruff (Studio and Layers entry modules)
+        run: python -m ruff check --isolated --no-cache --select E4,E7,E9,F,I,B,PLW --ignore E402 skills/sn-image-studio/scripts skills/sn-image-studio/tests skills/sn-image-to-layers/scripts/host.py skills/sn-image-to-layers/tests
       - name: Repository scope
         run: python skills/sn-image-doctor/scripts/check_repository_scope.py
       - name: Generate release manifest

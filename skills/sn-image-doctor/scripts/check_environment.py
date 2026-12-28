@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""Offline environment diagnostics for the five SenseNova image skills."""
+"""Offline environment diagnostics for the seven SenseNova image skills."""
 
 from __future__ import annotations
 
 import argparse
 import importlib.util
+import json
+import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -19,6 +22,8 @@ DEFAULT_IMAGE_SKILL_NAMES = (
     "sn-infographic",
     "sn-image-imitate",
     "sn-image-resume",
+    "sn-image-studio",
+    "sn-image-to-layers",
 )
 _inserted_scripts = str(BASE_SCRIPTS) not in sys.path
 if _inserted_scripts:
@@ -33,16 +38,46 @@ finally:
 EXPECTED_SKILLS = frozenset(IMAGE_SKILL_NAMES)
 
 
+def required_relative_files() -> tuple[Path, ...]:
+    base_rel = Path("sn-image-base")
+    studio_rel = Path("sn-image-studio")
+    layers_rel = Path("sn-image-to-layers")
+    return (
+        base_rel / "SKILL.md",
+        base_rel / "requirements.txt",
+        base_rel / "scripts/sn_agent_runner.py",
+        base_rel / "scripts/sn_image_base/generation/sensenova.py",
+        studio_rel / "SKILL.md",
+        studio_rel / "requirements.txt",
+        studio_rel / "requirements-acp.txt",
+        studio_rel / "scripts/studio.py",
+        studio_rel / "scripts/configuration.py",
+        studio_rel / "scripts/runner_adapter.py",
+        studio_rel / "scripts/agent_bridge.py",
+        studio_rel / "scripts/catalog.py",
+        studio_rel / "assets/web/index.html",
+        studio_rel / "assets/web/app.js",
+        studio_rel / "assets/web/catalog-prompts.json",
+        layers_rel / "SKILL.md",
+        layers_rel / "scripts/host.py",
+        layers_rel / "scripts/host.mjs",
+        layers_rel / "scripts/host-options.cjs",
+        layers_rel / "scripts/plan.mjs",
+        layers_rel / "scripts/render-layer.mjs",
+        layers_rel / "scripts/deliver.mjs",
+        layers_rel / "scripts/runtime/requirements.txt",
+        layers_rel / "scripts/runtime/package.json",
+        layers_rel / "scripts/runtime/package-lock.json",
+        layers_rel / "scripts/runtime/src/pptx-template.pptx",
+        layers_rel / "scripts/runtime/vendor/texture-material.json",
+    )
+
+
 def check_installation(verbose: bool) -> bool:
     print("[1/4] Checking image-skill installation...")
     discovered = {path.name for path in SKILLS_DIR.iterdir() if (path / "SKILL.md").is_file()}
     missing = sorted(EXPECTED_SKILLS - discovered)
-    required = [
-        BASE_SKILL_DIR / "SKILL.md",
-        BASE_SKILL_DIR / "requirements.txt",
-        BASE_SKILL_DIR / "scripts/sn_agent_runner.py",
-        BASE_SKILL_DIR / "scripts/sn_image_base/generation/sensenova.py",
-    ]
+    required = [SKILLS_DIR / rel for rel in required_relative_files()]
     version_files = [SKILLS_DIR / name / "VERSION" for name in EXPECTED_SKILLS]
     missing_files = [path for path in required + version_files if not path.is_file()]
     versions = []
@@ -64,7 +99,7 @@ def check_installation(verbose: bool) -> bool:
     )
     if not versions_ok:
         if len(unique_versions) > 1:
-            print("  [FAIL] Installed skills have mixed VERSION files; update all five together")
+            print("  [FAIL] Installed skills have mixed VERSION files; update all seven together")
         elif invalid_versions:
             print("  [FAIL] Installed skills need canonical X.Y.Z VERSION files")
         else:
@@ -307,6 +342,48 @@ def check_optional_chat_runtime(verbose: bool, required: frozenset[str] = frozen
     return valid
 
 
+def check_studio_acp_runtime(verbose: bool = False, required: bool = False) -> bool:
+    label = "Studio ACP prompt-rewrite SDK"
+    sdk_ready = importlib.util.find_spec("acp") is not None
+    level = "[OK]" if sdk_ready else ("[FAIL]" if required else "[INFO]")
+    print(f"  {level} {label}: {'installed' if sdk_ready else 'not installed (direct generation is unaffected)'}")
+    if not sdk_ready:
+        req = SKILLS_DIR / "sn-image-studio" / "requirements-acp.txt"
+        print(f'  Install on demand: uv pip install --python "<python>" -r "{req}"')
+        print("  Harness ACP adapters (codex-acp, claude-agent-acp, hermes acp) are checked by studio.py doctor --harness <name>.")
+    elif verbose:
+        print("  [INFO] ACP SDK presence only; harness login and connection are verified per Studio task.")
+    return sdk_ready
+
+
+def check_layers_runtime(verbose: bool = False, required: bool = False, detailed: bool = False) -> bool:
+    host = SKILLS_DIR / "sn-image-to-layers" / "scripts" / "host.py"
+    if not host.is_file():
+        print("  [FAIL] Layers host.py is missing" if required else "  [INFO] Layers host.py is missing")
+        return False
+    env = dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-B", "-X", "utf8", str(host), "doctor"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=90, check=False, env=env,
+        )
+        payload = json.loads(proc.stdout) if proc.stdout.strip() else {}
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        print(f"  [{'FAIL' if required else 'INFO'}] Layers local doctor unavailable ({type(exc).__name__})")
+        return False
+    ready = bool(proc.returncode == 0 and payload.get("ready"))
+    level = "[OK]" if ready else ("[FAIL]" if required else "[INFO]")
+    print(f"  {level} Layers local renderer runtime: {'ready (offline reuse available)' if ready else 'not ready for local rendering (core five skills unaffected; no SenseNova key needed for Layers)' }")
+    if detailed or not ready:
+        for item in payload.get("checks", []):
+            if verbose or detailed or not item.get("ok"):
+                print(f"    [{'OK' if item.get('ok') else 'MISS'}] {item.get('check')}: {item.get('detail')}")
+        if not ready and payload.get("next"):
+            print(f"    Setup hint: {payload['next']}")
+    return ready
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="SenseNova image-skill environment diagnostic")
     parser.add_argument("--verbose", action="store_true", help="Show each passing check")
@@ -318,6 +395,21 @@ def main() -> int:
     parser.add_argument("--require-text", action="store_true", help="Require a valid text adapter")
     parser.add_argument(
         "--require-vision", action="store_true", help="Require a valid vision adapter"
+    )
+    parser.add_argument(
+        "--require-acp",
+        action="store_true",
+        help="Standalone requirement: fail if the optional Studio ACP Python SDK is missing",
+    )
+    parser.add_argument(
+        "--check-layers",
+        action="store_true",
+        help="Show detailed local Layers renderer diagnostics (non-blocking by itself)",
+    )
+    parser.add_argument(
+        "--require-layers",
+        action="store_true",
+        help="Standalone requirement: fail if the local Layers renderer runtime is not ready",
     )
     parser.add_argument(
         "--check-update",
@@ -361,6 +453,9 @@ def main() -> int:
         print("[4/4] Checking optional external text/vision adapters...")
         print("  [SKIP] Install the missing Python packages first")
         image_ok = adapters_ok = False
+    print("[Optional] Studio ACP and Layers local runtimes (not required for core skills)...")
+    acp_ok = check_studio_acp_runtime(args.verbose, required=args.require_acp)
+    layers_ok = check_layers_runtime(args.verbose, required=args.require_layers, detailed=args.check_layers)
     update_check = None
     update_module = None
     if not args.no_update_check:
@@ -373,6 +468,10 @@ def main() -> int:
             if args.verbose:
                 print(f"  [WARN] Repository update check unavailable: {exc}")
     results = [installation_ok, dependencies_ok, image_ok, adapters_ok]
+    if args.require_acp:
+        results.append(acp_ok)
+    if args.require_layers:
+        results.append(layers_ok)
     print("\n=== Summary ===")
     if update_check is not None and update_check.blocking:
         reason = (

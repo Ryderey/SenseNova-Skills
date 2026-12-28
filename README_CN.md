@@ -4,7 +4,7 @@
 
 ![SenseNova 图像与可视化案例](docs/images/teasers/teaser_v2.webp)
 
-本分支只维护 5 个完整的“图像与可视化”技能，适用于任何兼容 Agent Skills 的智能体。生图与图片编辑默认使用 `sensenova-u1.6-lite`；模型调用按账号当前套餐及积分规则计费。
+本仓库维护 7 个完整的“图像与可视化”技能，适用于任何兼容 Agent Skills 的智能体。生图与图片编辑默认使用 `sensenova-u1.6-lite`；模型调用按账号当前套餐及积分规则计费。原五个技能行为不变，新增图片工作台（Image Studio）与图片分层（Image to Layers）两个技能。
 
 ## 保留的技能
 
@@ -15,17 +15,22 @@
 | [`sn-infographic`](skills/sn-infographic/SKILL.md) | 87 种布局、66 种风格、提示词扩写、用户限定的 1–15 轮生成、视觉评审、按问题选择编辑或重新生成，以及质量排序 |
 | [`sn-image-imitate`](skills/sn-image-imitate/SKILL.md) | 参考图解析、内容改写、U1.6 原生仿制、一致性评审与多轮排序 |
 | [`sn-image-resume`](skills/sn-image-resume/SKILL.md) | 事实不虚构、正文优先/作品集双版式、生成后编辑纠错的可视化简历 |
+| [`sn-image-studio`](skills/sn-image-studio/SKILL.md) | 本地双语网页工作台（61 个案例、可编辑提示词、最多 5 张有序参考图、经共享 Runner 直接生图/改图，可选 Codex/Claude Code/Hermes ACP 改写提示词） |
+| [`sn-image-to-layers`](skills/sn-image-to-layers/SKILL.md) | 宿主规划把单张图拆成可独立编辑的图层（六条路线），本地渲染、交互式编辑器与按需导出的可编辑 PPTX |
 
-完整的信息图中英文案例库仍保留：[中文](docs/sn-infographic-examples_CN.md) / [English](docs/sn-infographic-examples.md)。
+使用指南：[Image Studio 中文](docs/sn-image-studio_cn.md) / [English](docs/sn-image-studio.md)，[图片分层中文](docs/sn-image-to-layers_cn.md) / [English](docs/sn-image-to-layers.md)。信息图中英文案例库：[中文](docs/sn-infographic-examples_CN.md) / [English](docs/sn-infographic-examples.md)。
 
 ## 自然语言使用（推荐）
 
-无需记忆三个用户技能名，只需用“用 SenseNova 技能……”表达需求。信息图、参考图改版、简历海报或多图融合等意图词会帮助兼容的 Agent Skills 宿主自动选择相应技能。
+无需记忆技能名，用“用 SenseNova 技能……”说明需求即可。意图词会帮助宿主区分入口：工作台、案例、网页提示词走 Image Studio；图片分层、拆图、可编辑图层走 Image to Layers；信息图、参考图仿制改版、简历海报、多图融合/合成仍走原有对应技能。
 
 ```text
 用 SenseNova 技能做一张新能源信息图
 用 SenseNova 技能照这张图改版，换成我的产品
 用 SenseNova 技能帮我做简历海报
+打开 Image Studio 工作台，我想在网页案例里改提示词生图
+用 SenseNova 技能把这张海报拆成可编辑图层（底色、标题、插画）
+用 SenseNova 技能把这几张图融合成一张海报
 ```
 
 ## 默认策略
@@ -38,7 +43,7 @@
 - U1.6 默认返回 Base64 并立即落盘
 - 不设置默认文本/视觉聊天模型；优先由当前 Agent 完成规划和评审
 
-自动回退默认关闭。显式配置回退模型后，只有文生图遇到 404、429 或同模型重试后仍失败的 5xx 才自动回退。图片编辑、401/403、参数/安全错误和本地文件错误均不回退。`sensenova-u1.5-fast` 与 `sensenova-u1-fast` 已退役且不再受支持；发布清单标记下线时，更新检查会阻断这些模型，请迁移到 `sensenova-u1.6-lite`。
+自动回退默认关闭。Runner 默认对 5xx 同模型最多重试 2 次（传 `--no-retry` 则 `max_retries=0` 只发一次请求）。显式配置回退模型后，只有文生图遇到 404、429 或同模型重试后仍失败的 5xx 才自动回退。Image Studio 工作台关闭提示词扩写与回退，并固定 `--no-retry`，保证每个任务最多提交一次计费请求。图片编辑、401/403、参数/安全错误和本地文件错误均不回退。`sensenova-u1.5-fast` 与 `sensenova-u1-fast` 已退役且不再受支持；发布清单标记下线时，更新检查会阻断这些模型，请迁移到 `sensenova-u1.6-lite`。
 
 本仓库有意显式发送 `watermark=false`。SenseNova 当前在公测期免费开放无水印，官方说明公测结束后将作为高级付费特性；届时用于生产前应先确认账号费用。
 
@@ -47,7 +52,8 @@
 ## 快速开始
 
 ```bash
-python -m venv .venv
+uv venv --python 3.12 .venv
+# 没有 uv 时也可 `python -m venv .venv`（核心五技能 Python 3.9+；Studio 与分层需 Python 3.10+）
 ```
 
 安装依赖前，必须按当前终端激活虚拟环境。Windows PowerShell 执行：
@@ -65,7 +71,8 @@ source .venv/bin/activate
 后续命令假定已激活该虚拟环境，`python` 指向其中的解释器。若未激活，请使用该解释器的绝对路径；Agent 宿主也须使用同一解释器。
 
 ```bash
-python -m pip install -r skills/sn-image-base/requirements.txt
+uv pip install --python .venv/bin/python -r skills/sn-image-base/requirements.txt
+# Windows PowerShell 改用 --python .venv\Scripts\python.exe（或先激活虚拟环境后执行 uv pip install -r ...）；python -m pip install 同样可用
 ```
 
 复制 `.env.example` 为本地 `.env`，默认配置只需填写：
@@ -109,7 +116,7 @@ Agent Skills 安装方法见 [INSTALL_CN.md](INSTALL_CN.md)，CLI 与 API 细节
 
 ## 更新已安装技能
 
-五个技能共享版本。Runner 和 Doctor 每 24 小时最多检查一次仓库最新正式 Release，结果按安装隔离缓存；检查不访问模型端点，也不发送 Key 或任务内容。可运行 Doctor 的 `--check-update` 或 Runner 的 `sn-check-update` 强制检查。Git、软链接和复制安装的更新步骤见 [INSTALL_CN.md](INSTALL_CN.md#更新已安装技能)。
+七个技能共享版本。Runner 和 Doctor 每 24 小时最多检查一次仓库最新正式 Release，结果按安装隔离缓存；检查不访问模型端点，也不发送 Key 或任务内容。可运行 Doctor 的 `--check-update` 或 Runner 的 `sn-check-update` 强制检查。Git、软链接和复制安装的更新步骤见 [INSTALL_CN.md](INSTALL_CN.md#更新已安装技能)。
 
 ## 安全
 

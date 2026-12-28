@@ -3,7 +3,7 @@ name: sn-image-base
 description: Shared SenseNova U1.6 runtime for generation and native image editing. Use directly for “SenseNova 技能” requests to combine, merge, or collage multiple supplied images, including 图片合成、多图合成、图片融合、多图融合、融图或拼图; also use it as the backend for other SenseNova image skills.
 metadata:
   project: SenseNova-Skills
-  version: 1.1.1
+  version: 1.2.0
   tier: 0
   category: image-runtime
   user_visible: false
@@ -15,7 +15,7 @@ Use `scripts/sn_agent_runner.py` as the stable CLI. It preserves the original `s
 
 ## Runtime paths
 
-Resolve `BASE_SKILL_DIR` as the absolute directory containing this `SKILL.md`. Resolve `RUNNER` as `BASE_SKILL_DIR/scripts/sn_agent_runner.py`, `MANAGER` as `BASE_SKILL_DIR/scripts/sn_task_files.py`, and `REQUIREMENTS` as `BASE_SKILL_DIR/requirements.txt`. Resolve `PYTHON` once for all five skills using the shared environment below. Use absolute paths regardless of the current working directory, and never assume the host inherited a previously activated shell environment. On PowerShell, invoke a quoted executable path with the call operator (`& "<absolute PYTHON path>" ...`); on POSIX shells, execute the quoted path directly. These are logical path names, not environment variables; never ask the user to configure them.
+Resolve `BASE_SKILL_DIR` as the absolute directory containing this `SKILL.md`. Resolve `RUNNER` as `BASE_SKILL_DIR/scripts/sn_agent_runner.py`, `MANAGER` as `BASE_SKILL_DIR/scripts/sn_task_files.py`, and `REQUIREMENTS` as `BASE_SKILL_DIR/requirements.txt`. Resolve `PYTHON` once for all seven skills using the shared environment below. Use absolute paths regardless of the current working directory, and never assume the host inherited a previously activated shell environment. On PowerShell, invoke a quoted executable path with the call operator (`& "<absolute PYTHON path>" ...`); on POSIX shells, execute the quoted path directly. These are logical path names, not environment variables; never ask the user to configure them.
 
 ## Runtime policy
 
@@ -30,7 +30,7 @@ Resolve `BASE_SKILL_DIR` as the absolute directory containing this `SKILL.md`. R
 
 ## Repository updates
 
-- The five image/visualization skills share the version in each skill's `VERSION` file. The runner checks the repository's latest published GitHub Release at most once every 24 hours and caches the result per installation.
+- The seven image/visualization skills share the version in each skill's `VERSION` file. The runner checks the repository's latest published GitHub Release at most once every 24 hours and caches the result per installation.
 - The check never contacts SenseNova model endpoints and never sends API keys, prompts, images, or machine identifiers. A network failure does not introduce a new block, but a previously cached required update still blocks affected work.
 - Run `RUNNER sn-check-update` to force a check. Set `SN_SKILLS_NO_UPDATE_CHECK=1` to disable automatic checks; an explicit `sn-check-update` still works.
 - Release notices use `UPDATE INFO`, `UPDATE RECOMMENDED`, or `UPDATE REQUIRED`. A required release, a version below `min_supported_version`, or any configured model (including fallback, text, and vision) listed as retired blocks the affected command with exit code 3 and always prints the reason. Update the installed bundle and reload the host; never switch models silently.
@@ -83,6 +83,7 @@ Important options:
 | `--model` | `SN_IMAGE_GEN_MODEL` / `sensenova-u1.6-lite` | Primary image model |
 | `--fallback-model` | `SN_IMAGE_GEN_FALLBACK_MODEL` / empty (off) | Text-to-image fallback; explicit configuration only |
 | `--no-fallback` | false | Disable automatic fallback |
+| `--no-retry` | false | Disable same-model 5xx retries (single request attempt); off by default so legacy callers keep at most two 5xx retries |
 | `--image-size` | `2k` | Official `2k`/`4k`, local compatibility preset `1k` mapped to explicit dimensions, or `WIDTHxHEIGHT` |
 | `--aspect-ratio` | `16:9` | Supported ratio, up to 3:1 either direction |
 | `--watermark` / `--no-watermark` | false | Watermark control; the server default is `true`, so `false` is sent explicitly |

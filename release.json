@@ -1,10 +1,10 @@
 {
   "schema_version": 1,
-  "version": "1.1.1",
+  "version": "1.2.0",
   "min_supported_version": "1.0.0",
   "update_required": false,
   "severity": "recommended",
-  "summary": "Prevent update cache stalls on Windows, reuse shared skill environments and support negative prompts in SenseNova generation.",
+  "summary": "Add Image Studio workbench and host-driven image layer decomposition to the seven-skill suite, sharing the U1.6 Lite runner.",
   "release_notes": "https://github.com/Ryderey/SenseNova-Skills/releases",
   "retired_models": [
     {

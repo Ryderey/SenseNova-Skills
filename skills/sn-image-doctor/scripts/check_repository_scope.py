@@ -12,6 +12,8 @@ ALLOWED_SKILLS = {
     "sn-image-doctor",
     "sn-image-imitate",
     "sn-image-resume",
+    "sn-image-studio",
+    "sn-image-to-layers",
     "sn-infographic",
 }
 ALLOWED_ROOT_FILES = {
@@ -26,10 +28,12 @@ ALLOWED_ROOT_FILES = {
     "release.json",
 }
 ALLOWED_DOC_FILES = {
-    "project-review-2026-09-03-follow-up.md",
-    "project-review-2026-09-03.md",
     "sn-image-generate.md",
     "sn-image-generate_en.md",
+    "sn-image-studio.md",
+    "sn-image-studio_cn.md",
+    "sn-image-to-layers.md",
+    "sn-image-to-layers_cn.md",
     "sn-infographic-examples.md",
     "sn-infographic-examples_CN.md",
 }
@@ -135,7 +139,7 @@ def main() -> int:
         )
         return 1
     print(
-        "[OK] Repository is limited to the five image/visualization skills and allowed assets/docs"
+        "[OK] Repository is limited to the seven image/visualization skills and allowed assets/docs"
     )
     return 0
 

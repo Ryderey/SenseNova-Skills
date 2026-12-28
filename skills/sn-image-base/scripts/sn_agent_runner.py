@@ -51,6 +51,22 @@ from sn_image_base.updates import (
 ALLOWED_IMAGE_SIZES = frozenset({"1k", "2k", "4k"})
 
 
+def _aspect_ratio_value(value: str) -> str:
+    """Accept W:H ratios within 1:3..3:1 for preset snapping."""
+    try:
+        left, separator, right = value.strip().partition(":")
+        if not separator:
+            raise ValueError
+        width, height = int(left), int(right)
+        if width < 1 or height < 1 or not 1 / 3 <= width / height <= 3:
+            raise ValueError
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(
+            f"Invalid aspect ratio {value!r}; expected W:H between 1:3 and 3:1."
+        ) from exc
+    return f"{width}:{height}"
+
+
 def _resolve_prompt(
     direct: str | None,
     path: str | None,
@@ -117,20 +133,16 @@ def build_parser() -> argparse.ArgumentParser:
     gen_parser.add_argument(
         "--aspect-ratio",
         default=None,
-        choices=[
-            "2:3",
-            "3:2",
-            "3:4",
-            "4:3",
-            "4:5",
-            "5:4",
-            "1:1",
-            "16:9",
-            "9:16",
-            "21:9",
-            "9:21",
-        ],
-        help="Aspect ratio for presets (default 16:9); cannot combine with auto",
+        type=_aspect_ratio_value,
+        help=(
+            "Aspect ratio W:H between 1:3 and 3:1 for presets (default 16:9; "
+            "snapped to nearest size bucket); cannot combine with auto"
+        ),
+    )
+    gen_parser.add_argument(
+        "--no-retry",
+        action="store_true",
+        help="Disable same-model retries on 5xx responses (single billing attempt)",
     )
     gen_parser.add_argument("--seed", type=int, default=None, help="Random seed")
     gen_parser.add_argument("--unet-name", dest="unet_name", default=None, help="UNet model name")
@@ -208,7 +220,14 @@ def build_parser() -> argparse.ArgumentParser:
         default="auto",
         help="auto, 2K/4K API preset, 1K mapped compatibility preset, or WIDTHxHEIGHT",
     )
-    edit_parser.add_argument("--aspect-ratio", default=None, help="Optional ratio such as 16:9")
+    edit_parser.add_argument(
+        "--aspect-ratio", default=None, type=_aspect_ratio_value, help="Optional ratio such as 16:9"
+    )
+    edit_parser.add_argument(
+        "--no-retry",
+        action="store_true",
+        help="Disable same-model retries on 5xx responses (single billing attempt)",
+    )
     edit_parser.add_argument("--model", default=None, help="Image editing model override")
     edit_parser.add_argument(
         "--api-key",
@@ -453,6 +472,7 @@ async def run_image_generate(args: argparse.Namespace) -> tuple[dict, int]:
             f"Supported values: {supported_types}."
         )
     try:
+        max_retries = 0 if getattr(args, "no_retry", False) else 2
         generation_options = {
             "prompt": prompt,
             "negative_prompt": args.negative_prompt,
@@ -461,6 +481,7 @@ async def run_image_generate(args: argparse.Namespace) -> tuple[dict, int]:
             "seed": args.seed,
             "unet_name": args.unet_name,
             "output_path": args.save_path,
+            "max_retries": max_retries,
         }
         if global_configs.SN_IMAGE_GEN_MODEL_TYPE == "sensenova":
             generation_options.update(
@@ -504,6 +525,7 @@ async def run_image_generate(args: argparse.Namespace) -> tuple[dict, int]:
                     watermark=args.watermark,
                     prompt_extend=args.prompt_extend,
                     self_correction=args.self_correction,
+                    max_retries=max_retries,
                 ),
                 model=fallback_model,
                 operation="generate",
@@ -552,6 +574,7 @@ async def run_image_edit(args: argparse.Namespace) -> tuple[dict, int]:
                 watermark=args.watermark,
                 prompt_extend=args.prompt_extend,
                 self_correction=args.self_correction,
+                max_retries=0 if getattr(args, "no_retry", False) else 2,
             ),
             model=model,
             operation="edit",

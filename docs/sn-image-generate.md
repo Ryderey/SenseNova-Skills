@@ -2,7 +2,7 @@
 
 简体中文 | [English](sn-image-generate_en.md)
 
-本仓库仅包含 `sn-image-base`、`sn-image-doctor`、`sn-infographic`、`sn-image-imitate`、`sn-image-resume`。
+本指南介绍图像生成与编辑命令。使用网页工作台或拆分图层，请参阅 [Image Studio](sn-image-studio_cn.md) 和[图片分层](sn-image-to-layers_cn.md)。
 
 ## 默认行为
 
@@ -79,7 +79,7 @@ python skills/sn-image-base/scripts/sn_agent_runner.py sn-image-edit \
 
 本地图片、公开 URL 与 Data URL 都会经过统一校验，限制为 64 MiB / 4000 万解码像素，必要时规范化为 PNG/JPEG 后再以 Data URL 发送。支持多参考图和把上一轮输出继续编辑；编辑默认使用 U1.6 Lite，最多 5 张参考图且第 1 张为主编辑图。已退役的 U1.5 ID 不再受支持，请使用 `sensenova-u1.6-lite`；编辑不自动回退。
 
-## 五个技能
+## 五个核心技能
 
 - `sn-image-base`：生成、编辑，以及显式配置的文本/视觉兼容适配器。
 - `sn-image-doctor`：离线诊断模型、端点、依赖、尺寸、水印和 Key，并可检查仓库 Release 更新。
@@ -104,6 +104,6 @@ python skills/sn-image-base/scripts/sn_agent_runner.py sn-image-edit \
 - 401/403：Key 或权限问题，不回退。
 - 400/安全拦截：修正参数或内容，不回退。
 - 429：文生图可回退；编辑不可回退。
-- 5xx：U1.6 先做同模型重试；耗尽后文生图在显式配置回退模型时才回退。
+- 5xx：默认先做同模型重试（最多 2 次，共 3 次请求）；传 `--no-retry` 时 `max_retries=0` 只发一次请求（同时作用于显式回退分支）。耗尽后文生图在显式配置回退模型且未传 `--no-fallback` 时才回退。`--aspect-ratio` 支持 1:3 到 3:1 之间的 `W:H` 整数比，预设尺寸映射到最接近的官方尺寸桶。Image Studio 工作台默认关闭扩写、关闭回退并使用 `--no-retry`。
 - 图片编辑失败：确认图片路径存在，URL 可公开访问，参考图不超过 5 张（第 1 张为主编辑图）。
 - 外部文本/视觉命令提示缺少模型：显式传 `--model` 或设置 `SN_TEXT_MODEL` / `SN_VISION_MODEL`；Skill 不会替你选择。

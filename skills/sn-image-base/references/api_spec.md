@@ -8,11 +8,11 @@ The current SenseNova image model is `sensenova-u1.6-lite`; it is the only image
 
 Required: exactly one of inline `--prompt` or UTF-8 `--prompt-path`.
 
-Compatibility parameters retained: `--image-size`, `--aspect-ratio`, `--api-key`, `--base-url`, `--timeout`, `--insecure`, `--save-path`, `--output-format`. The CLI rejects `--seed`, `--unet-name`, and `--poll-interval`.
+Compatibility parameters retained: `--image-size`, `--aspect-ratio` (W:H between 1:3 and 3:1, snapped to the nearest preset size bucket for `2k`/`4k`), `--api-key`, `--base-url`, `--timeout`, `--insecure`, `--save-path`, `--output-format`. The CLI rejects `--seed`, `--unet-name`, and `--poll-interval`.
 
 For SenseNova generation, `--negative-prompt` appends nonblank constraints as an `Avoid:` line to the inline or file prompt. Both primary and fallback requests use this text. The request contains no separate `negative_prompt` field. Other backends reject this flag.
 
-Additive parameters: `--model`, `--fallback-model`, `--no-fallback`, `--watermark` / `--no-watermark`, `--self-correction` / `--no-self-correction`, `--prompt-extend` / `--no-prompt-extend`, `--response-format`, `--image-format`.
+Additive parameters: `--no-retry` (opt-in `max_retries=0`, disabling default 5xx same-model retries so at most one HTTP POST is made; default stays `max_retries=2` when omitted, also passed to the explicit fallback call), `--model`, `--fallback-model`, `--no-fallback`, `--watermark` / `--no-watermark`, `--self-correction` / `--no-self-correction`, `--prompt-extend` / `--no-prompt-extend`, `--response-format`, `--image-format`.
 
 Default request is `POST /v1/images/generations` with model `sensenova-u1.6-lite`, `n=1`, `watermark=false`, `self_correction=true`, `prompt_extend=true`, `response_format=b64_json`, and `output_format=png`.
 
@@ -49,7 +49,7 @@ This runtime keeps `2k` as the generation default for determinism; `--image-size
 
 Required: exactly one of inline `--prompt` or UTF-8 `--prompt-path`, plus `--images` (one or more).
 
-Optional: `--image-size` (`auto` default), `--aspect-ratio`, `--model`, `--api-key`, `--base-url`, `--timeout`, `--insecure`, watermark/self-correction/prompt-extension booleans, `--response-format`, `--save-path`, `--output-format`.
+Optional: `--image-size` (`auto` default), `--aspect-ratio`, `--no-retry` (sets `max_retries=0`; edits never fall back by default), `--model`, `--api-key`, `--base-url`, `--timeout`, `--insecure`, watermark/self-correction/prompt-extension booleans, `--response-format`, `--save-path`, `--output-format`.
 
 Calls `POST /v1/images/edits`. At most 5 reference images are accepted and the first one is the primary image being edited; the rest are references. Each local file, public HTTP(S) URL, or Data URL is read through a 64 MiB / 40-million-pixel validation boundary, normalized to PNG/JPEG when needed, and emitted as `{ "image_url": "data:..." }`. Editing never falls back automatically. Retired U1.5 IDs are unsupported; use `sensenova-u1.6-lite`.
 

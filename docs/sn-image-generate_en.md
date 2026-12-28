@@ -2,7 +2,7 @@
 
 English | [简体中文](sn-image-generate.md)
 
-This repository contains only `sn-image-base`, `sn-image-doctor`, `sn-infographic`, `sn-image-imitate`, and `sn-image-resume`.
+This guide covers image generation and editing commands. For the web interface and layer extraction, see [Image Studio](sn-image-studio.md) and [Image to Layers](sn-image-to-layers.md).
 
 ## Defaults
 
@@ -96,6 +96,6 @@ SenseNova has announced the retirement of `sensenova-u1.5-lite`, `sensenova-u1.5
 - 401/403: key or permission problem; no fallback.
 - 400/safety: fix the request; no fallback.
 - 429: generation may fall back; editing cannot.
-- 5xx: U1.6 retries first; generation falls back after exhaustion only when a fallback model is configured explicitly.
+- 5xx: by default U1.6 retries up to 2 times on the same model (3 requests total); passing `--no-retry` sets `max_retries=0` for a single POST (also applied to any explicit fallback call). Generation falls back after exhaustion only when a fallback model is configured explicitly and `--no-fallback` is not set. `--aspect-ratio` accepts `W:H` integer ratios from 1:3 to 3:1, mapped to the nearest official size bucket for presets. The Image Studio workbench disables prompt extension and fallback and always passes `--no-retry`.
 - Edit failure: ensure every local/remote reference is readable and there are at most 5 references (the first is the primary image).
 - External text/vision says model missing: pass `--model` or set `SN_TEXT_MODEL` / `SN_VISION_MODEL`; the skill will not select one.

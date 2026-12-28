@@ -604,6 +604,8 @@ class NoticeTests(unittest.TestCase):
         self.assertIn("sensenova-u1.6-lite", text)
         self.assertIn("Preserve `.env`", text)
         self.assertIn("sn-image-resume", text)
+        self.assertIn("sn-image-studio", text)
+        self.assertIn("sn-image-to-layers", text)
 
     def test_git_and_symlink_install_notices_use_their_update_path(self) -> None:
         with patch.object(updates, "installation_kind", return_value="git"):
@@ -650,6 +652,8 @@ class NoticeTests(unittest.TestCase):
             "sn-infographic",
             "sn-image-imitate",
             "sn-image-resume",
+            "sn-image-studio",
+            "sn-image-to-layers",
         )
         versions = {
             (repo / "skills" / name / "VERSION").read_text(encoding="utf-8").strip()

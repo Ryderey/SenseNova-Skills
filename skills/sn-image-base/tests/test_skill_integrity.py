@@ -23,6 +23,8 @@ EXPECTED_SKILLS = {
     "sn-image-imitate",
     "sn-image-resume",
     "sn-infographic",
+    "sn-image-studio",
+    "sn-image-to-layers",
 }
 DOCTOR_SCRIPT = SKILLS_ROOT / "sn-image-doctor/scripts/check_environment.py"
 RELEASE_MANIFEST_SCRIPT = (
@@ -528,6 +530,48 @@ class ReleaseManifestTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "replacement"):
                     module.validate_manifest(updates)
 
+    def test_manifest_rejects_mismatch_or_missing_in_every_skill(self) -> None:
+        module = load_release_manifest_module()
+        updates = module.load_updates(module.REPO_ROOT / "skills" / "sn-image-base")
+        self.assertEqual(len(updates.IMAGE_SKILL_NAMES), 7)
+        manifest = {
+            "schema_version": 1,
+            "version": "1.2.0",
+            "min_supported_version": "1.0.0",
+            "update_required": False,
+            "severity": "recommended",
+            "summary": "Release checks.",
+            "release_notes": "https://example.test/release",
+            "retired_models": [],
+        }
+        for target in updates.IMAGE_SKILL_NAMES:
+            for mode in ("version", "metadata", "missing"):
+                with self.subTest(target=target, mode=mode), tempfile.TemporaryDirectory() as temp_dir:
+                        root = Path(temp_dir)
+                        (root / "release.json").write_text(
+                            json.dumps(manifest), encoding="utf-8"
+                        )
+                        for name in updates.IMAGE_SKILL_NAMES:
+                            skill = root / "skills" / name
+                            skill.mkdir(parents=True)
+                            (skill / "VERSION").write_text("1.2.0\n", encoding="utf-8")
+                            (skill / "SKILL.md").write_text(
+                                "---\nmetadata:\n  version: 1.2.0\n---\n",
+                                encoding="utf-8",
+                            )
+                        skill = root / "skills" / target
+                        if mode == "version":
+                            (skill / "VERSION").write_text("9.9.9\n", encoding="utf-8")
+                        elif mode == "metadata":
+                            (skill / "SKILL.md").write_text(
+                                "---\nmetadata:\n  version: 9.9.9\n---\n",
+                                encoding="utf-8",
+                            )
+                        else:
+                            (skill / "VERSION").unlink()
+                        with patch.object(module, "REPO_ROOT", root), self.assertRaisesRegex(ValueError, re.escape(target)):
+                            module.validate_manifest(updates)
+
 
 class DoctorTests(unittest.TestCase):
     def test_missing_base_package_does_not_break_doctor_import(self) -> None:
@@ -717,12 +761,10 @@ class DoctorTests(unittest.TestCase):
                 (skill_dir / "SKILL.md").write_text("# test\n", encoding="utf-8")
                 (skill_dir / "VERSION").write_text("1.1.0\n", encoding="utf-8")
             base = skills_root / "sn-image-base"
-            (base / "requirements.txt").write_text("", encoding="utf-8")
-            (base / "scripts/sn_image_base/generation").mkdir(parents=True)
-            (base / "scripts/sn_agent_runner.py").write_text("", encoding="utf-8")
-            (base / "scripts/sn_image_base/generation/sensenova.py").write_text(
-                "", encoding="utf-8"
-            )
+            for rel in doctor.required_relative_files():
+                target = skills_root / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text("", encoding="utf-8")
 
             with (
                 patch.object(doctor, "SKILLS_DIR", skills_root),
@@ -731,6 +773,16 @@ class DoctorTests(unittest.TestCase):
             ):
                 result = doctor.check_installation(verbose=False)
                 self.assertTrue(result)
+                removed = skills_root / "sn-image-studio/scripts/studio.py"
+                removed.unlink()
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertFalse(doctor.check_installation(verbose=False))
+                removed.write_text("", encoding="utf-8")
+                removed = skills_root / "sn-image-to-layers/scripts/runtime/src/pptx-template.pptx"
+                removed.unlink()
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertFalse(doctor.check_installation(verbose=False))
+                removed.write_text("", encoding="utf-8")
                 (skills_root / "sn-image-doctor" / "VERSION").write_text(
                     "0.9.0\n", encoding="utf-8"
                 )

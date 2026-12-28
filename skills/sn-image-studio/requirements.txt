@@ -1,0 +1,3 @@
+# Direct generation/editing uses the shared sn-image-base dependencies (Python 3.10+).
+# Optional ACP prompt rewriting additionally needs requirements-acp.txt.
+-r ../sn-image-base/requirements.txt
