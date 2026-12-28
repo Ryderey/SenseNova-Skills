@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 import sys
 import tempfile
-import threading
 import time
 import unittest
 from pathlib import Path
@@ -33,6 +32,7 @@ from support_fixtures import (
     fake_key,
     http_json,
     png_bytes,
+    start_server_thread,
 )
 
 
@@ -146,8 +146,7 @@ class RunnerHttpIntegrationTests(unittest.TestCase):
             assets.get,
         )
         server = studio_module.make_server(0, store, config, assets)
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
+        thread = start_server_thread(server)
 
         def stop_all():
             server.shutdown()

@@ -1809,21 +1809,21 @@ class _FakeRunResult:
 class LayersProcessCleanupTests(unittest.TestCase):
     """Taskkill return codes and tree confirmation with isolated doubles."""
 
-    def test_taskkill_failure_then_root_exit_is_unconfirmed_without_extra_signal(self):
-        proc = _LayersFakeProc(pid=62001, alive=True, returncode=1)
-        with patch.object(
-            sys.modules[__name__].subprocess, "run",
-            return_value=_FakeRunResult(1),
-        ) as run_mock:
-            with self.assertRaises(RuntimeError) as ctx:
-                terminate_test_process(proc, grace=0.1, windows=True)
-        message = str(ctx.exception).lower()
-        self.assertIn("unconfirmed", message)
-        self.assertIn("descendants were not verified", message)
-        self.assertEqual(run_mock.call_count, 1)
-        self.assertEqual(proc.wait_calls, 1)
-        self.assertEqual(proc.kills, 0, "root exit must not trigger a stale-PID kill")
-        self.assertFalse(getattr(proc, "_tree_cleanup_confirmed", False))
+    def test_failed_taskkill_leaves_tree_unconfirmed_even_if_root_exits(self):
+        for timeout, attempts, kills in ((False, 1, 0), (True, 2, 1)):
+            with self.subTest(wait_timeouts=timeout):
+                proc = _LayersFakeProc(pid=62001, alive=True, returncode=1, wait_timeouts=timeout)
+                with patch.object(subprocess, "run", return_value=_FakeRunResult(1)) as run_mock:
+                    with self.assertRaises(RuntimeError) as ctx:
+                        terminate_test_process(proc, grace=0.1, windows=True)
+                message = str(ctx.exception).lower()
+                self.assertIn("unconfirmed", message)
+                self.assertIn("descendants were not verified", message)
+                self.assertEqual(run_mock.call_count, attempts)
+                self.assertEqual(proc.kills, kills, "only a timed-out owned handle may be killed")
+                if not timeout:
+                    self.assertEqual(proc.wait_calls, 1)
+                self.assertFalse(getattr(proc, "_tree_cleanup_confirmed", False))
 
     def test_already_exited_layers_process_is_unconfirmed_without_taskkill(self):
         proc = _LayersFakeProc(pid=62002, alive=False, returncode=1)
@@ -1851,21 +1851,6 @@ class LayersProcessCleanupTests(unittest.TestCase):
         self.assertEqual(run_mock.call_count, 1)
         self.assertEqual(proc.wait_calls, 1)
         self.assertTrue(proc._tree_cleanup_confirmed)
-
-    def test_all_taskkill_failures_and_owned_handle_exit_are_unconfirmed(self):
-        proc = _LayersFakeProc(pid=62004, alive=True, returncode=1, wait_timeouts=True)
-        with patch.object(
-            sys.modules[__name__].subprocess, "run",
-            return_value=_FakeRunResult(1),
-        ) as run_mock:
-            with self.assertRaises(RuntimeError) as ctx:
-                terminate_test_process(proc, grace=0.1, windows=True)
-        message = str(ctx.exception).lower()
-        self.assertIn("unconfirmed", message)
-        self.assertIn("descendants were not verified", message)
-        self.assertEqual(run_mock.call_count, 2)
-        self.assertEqual(proc.kills, 1, "owned handle fallback may reclaim only the root")
-        self.assertFalse(getattr(proc, "_tree_cleanup_confirmed", False))
 
     def test_second_taskkill_success_confirms_tree_after_fallback(self):
         proc = _LayersFakeProc(pid=62005, alive=True, returncode=0, wait_timeouts=True)

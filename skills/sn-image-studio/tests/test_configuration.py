@@ -109,6 +109,16 @@ class ConfigurationTests(unittest.TestCase):
         self.assertEqual(child["SN_IMAGE_GEN_API_KEY"], "legacy-only-key")
         self.assertEqual(child["SN_ENV_FILE"], str(dotenv))
         self.assertFalse("SN_IMAGE_GEN_API_KEY" in os.environ, "Studio must not mutate its own process env")
+        self.assertNotIn("SN_API_KEY", child)
+
+        blank = Configuration(dotenv, environ={"SN_API_KEY": ""})
+        self.assertEqual(blank.resolve()["api_key"], "")
+        self.assertNotIn("SN_IMAGE_GEN_API_KEY", blank.runner_env())
+
+        cwd = self.root / "父 项目"
+        self.write_env(cwd / ".env", "SENSENOVA_API_KEY=parent-fake-key\n")
+        explicit = Configuration(dotenv, environ={}, cwd=cwd)
+        self.assertEqual(explicit.resolve()["api_key"], "legacy-only-key")
 
     def test_parent_env_discovery_never_modifies_parent_file(self):
         parent = self.root / "父项目"
@@ -490,38 +500,6 @@ class RoundTwoConfigRegressionTests(unittest.TestCase):
         self.assertEqual(target.read_text(encoding="utf-8"), original)
         residues = [p.name for p in child.iterdir() if p != target and ".tmp" in p.name]
         self.assertEqual(residues, [], "failed replace must not leave temporary files")
-
-    def test_r1a_quoted_key_with_comment_requires_endpoint_confirm(self):
-        child = self.root / "注释 引号"
-        child.mkdir()
-        target = self.write_env(
-            child / ".env",
-            'SN_IMAGE_GEN_API_KEY="quoted-fake-key" # trailing comment\n'
-            "SN_IMAGE_GEN_BASE_URL=http://127.0.0.1:9/v1\n",
-        )
-        before = target.read_bytes()
-        cfg = Configuration(target, environ=clean_env())
-        self.assertEqual(cfg.resolve()["api_key"], "quoted-fake-key")
-        with self.assertRaises(StudioError) as ctx:
-            cfg.save({"api_key": "", "base_url": "http://127.0.0.1:8/v1", "model": "sensenova-u1.6-lite"})
-        self.assertEqual(ctx.exception.code, "endpointKeyConfirm")
-        self.assertEqual(target.read_bytes(), before)
-
-    def test_r1a_variable_reference_key_requires_endpoint_confirm(self):
-        child = self.root / "变量 引用"
-        child.mkdir()
-        self.write_env(
-            child / ".env",
-            "SN_IMAGE_GEN_API_KEY=${DEMO_LOCAL_VAR}\n"
-            "SN_IMAGE_GEN_BASE_URL=http://127.0.0.1:9/v1\n",
-        )
-        env = clean_env(DEMO_LOCAL_VAR="expanded-fake-key")
-        cfg = Configuration(child / ".env", environ=env)
-        self.assertEqual(cfg.resolve()["api_key"], "expanded-fake-key",
-                         "resolve must expand like the runtime dotenv path")
-        with self.assertRaises(StudioError) as ctx:
-            cfg.save({"api_key": "", "base_url": "http://127.0.0.1:8/v1", "model": "sensenova-u1.6-lite"})
-        self.assertEqual(ctx.exception.code, "endpointKeyConfirm")
 
     def test_private_references_cannot_become_public_settings(self):
         for source in ("SN_IMAGE_GEN_API_KEY", "SENSENOVA_API_KEY", "SN_API_KEY", "SN_LAUNCH_TOKEN"):
@@ -1255,23 +1233,6 @@ class RoundTwoConfigRegressionTests(unittest.TestCase):
                               "model": "sensenova-u1.6-lite"})
                 self.assertEqual(caught.exception.code, "invalidKey")
                 self.assertTrue(path.read_bytes() == before)
-
-    def test_r1a_interpolation_parity_with_base_layer_load_dotenv(self):
-        child = self.root / "展开 优先级"
-        child.mkdir()
-        env_file = self.write_env(
-            child / ".env",
-            "DEMO_LOCAL_VAR=file-value\nSN_IMAGE_GEN_API_KEY=${DEMO_LOCAL_VAR}\n",
-        )
-        cfg = Configuration(env_file, environ=clean_env(DEMO_LOCAL_VAR="proc-value"))
-        probe = subprocess.run(
-            [sys.executable, "-B", "-X", "utf8", "-c", BASE_PROBE],
-            env=clean_env(DEMO_LOCAL_VAR="proc-value", SN_ENV_FILE=str(env_file)),
-            capture_output=True, text=True, encoding="utf-8", check=True,
-        )
-        base = json.loads(probe.stdout.strip().splitlines()[-1])
-        self.assertEqual(cfg.resolve()["api_key"], base["api_key"],
-                         "process env wins during expansion exactly like load_dotenv(override=False)")
 
     def test_r4_invalid_ports_rejected_and_boundaries_parse(self):
         from configuration import is_valid_base_url

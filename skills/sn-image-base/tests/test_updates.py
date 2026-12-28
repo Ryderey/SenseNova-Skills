@@ -109,41 +109,23 @@ class FetchTests(unittest.TestCase):
         ):
             updates.fetch_latest_release(client)
 
-    def test_manifest_tag_mismatch_is_not_downgraded(self) -> None:
-        def handler(request: httpx.Request) -> httpx.Response:
-            if request.url == updates.LATEST_RELEASE_URL:
-                return httpx.Response(200, json=release_payload("v1.1.0"))
-            return httpx.Response(200, json=release_manifest("9.9.9"))
-
-        with (
-            httpx.Client(transport=httpx.MockTransport(handler)) as client,
-            self.assertRaises(updates.UpdateCheckError),
+    def test_invalid_manifest_assets_are_not_downgraded(self) -> None:
+        for reason, response, pattern in (
+            ("tag mismatch", httpx.Response(200, json=release_manifest("9.9.9")), "match its tag"),
+            ("unavailable", httpx.Response(503), "503"),
+            ("oversized", httpx.Response(200, content=b"x" * 1_000_001), "too large"),
         ):
-            updates.fetch_latest_release(client)
+            with self.subTest(reason=reason):
+                def handler(request: httpx.Request, asset=response) -> httpx.Response:
+                    if request.url == updates.LATEST_RELEASE_URL:
+                        return httpx.Response(200, json=release_payload("v1.1.0"))
+                    return asset
 
-    def test_manifest_asset_failure_is_not_downgraded(self) -> None:
-        def handler(request: httpx.Request) -> httpx.Response:
-            if request.url == updates.LATEST_RELEASE_URL:
-                return httpx.Response(200, json=release_payload("v1.1.0"))
-            return httpx.Response(503)
-
-        with (
-            httpx.Client(transport=httpx.MockTransport(handler)) as client,
-            self.assertRaises(updates.UpdateCheckError),
-        ):
-            updates.fetch_latest_release(client)
-
-    def test_manifest_download_is_bounded_while_streaming(self) -> None:
-        def handler(request: httpx.Request) -> httpx.Response:
-            if request.url == updates.LATEST_RELEASE_URL:
-                return httpx.Response(200, json=release_payload("v1.1.0"))
-            return httpx.Response(200, content=b"x" * 1_000_001)
-
-        with (
-            httpx.Client(transport=httpx.MockTransport(handler)) as client,
-            self.assertRaisesRegex(updates.UpdateCheckError, "too large"),
-        ):
-            updates.fetch_latest_release(client)
+                with (
+                    httpx.Client(transport=httpx.MockTransport(handler)) as client,
+                    self.assertRaisesRegex(updates.UpdateCheckError, pattern),
+                ):
+                    updates.fetch_latest_release(client)
 
     def test_invalid_manifest_fields_are_rejected(self) -> None:
         cases = (

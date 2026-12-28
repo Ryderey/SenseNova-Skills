@@ -34,6 +34,7 @@ from support_fixtures import (  # noqa: E402
     fake_key,
     free_port,
     http_json,
+    start_server_thread,
 )
 
 STUDIO_CLI = STUDIO_DIR / "scripts" / "studio.py"
@@ -378,8 +379,7 @@ class LaunchIdentityAndSourceTests(unittest.TestCase):
                 self.wfile.write(body)
 
         server = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
+        thread = start_server_thread(server)
 
         def stop():
             server.shutdown()
@@ -641,10 +641,9 @@ class LaunchIdentityAndSourceTests(unittest.TestCase):
                 self.wfile.write(body)
         occupied = http.server.ThreadingHTTPServer(("127.0.0.1", port), OccupiedHandler)
         self.addCleanup(occupied.server_close)
-        self.addCleanup(occupied.shutdown)
-        thread = threading.Thread(target=occupied.serve_forever, daemon=True)
-        thread.start()
+        thread = start_server_thread(occupied)
         self.addCleanup(thread.join, 5)
+        self.addCleanup(occupied.shutdown)
         second = None
         try:
             with self.assertRaises(OSError):
@@ -863,8 +862,7 @@ class LaunchIdentityAndSourceTests(unittest.TestCase):
                         self.wfile.write(body)
 
                 server = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
-                thread = threading.Thread(target=server.serve_forever, daemon=True)
-                thread.start()
+                thread = start_server_thread(server)
                 try:
                     result = studio_module.probe(port)
                 finally:
@@ -967,20 +965,22 @@ class LaunchIdentityAndSourceTests(unittest.TestCase):
             if isinstance(server_pid, int) and ticks is not None:
                 process_state, identity = studio_module._runtime_process_state(server_pid)
                 process_alive = process_state == "alive" and identity == ticks
-        responsive = False
-        try:
-            status, payload = http_json(f"http://127.0.0.1:{port}/api/health", timeout=1)
-            responsive = (
-                status == 200 and isinstance(payload, dict)
-                and payload.get("service") == "sn-image-studio"
-            )
-            if responsive:
-                health_instance_id = payload.get("instance_id")
-        except OSError:
-            pass
         with socket.socket() as check_sock:
             check_sock.settimeout(1)
             port_open = check_sock.connect_ex(("127.0.0.1", port)) == 0
+        # Avoid a second connection timeout when the listener has already closed.
+        responsive = False
+        if port_open:
+            try:
+                status, payload = http_json(f"http://127.0.0.1:{port}/api/health", timeout=1)
+                responsive = (
+                    status == 200 and isinstance(payload, dict)
+                    and payload.get("service") == "sn-image-studio"
+                )
+                if responsive:
+                    health_instance_id = payload.get("instance_id")
+            except OSError:
+                pass
         return {
             "process_alive": process_alive, "process_state": process_state,
             "responsive": responsive, "port_open": port_open, "pid": server_pid,
@@ -1342,8 +1342,7 @@ class LaunchIdentityAndSourceTests(unittest.TestCase):
                 self.wfile.write(body)
 
         server = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
+        thread = start_server_thread(server)
         try:
             classified = studio_module._probe_health(port)
             probe_value = studio_module.probe(port)

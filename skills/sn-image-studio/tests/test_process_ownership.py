@@ -392,6 +392,7 @@ class ControllerIsolationTests(unittest.TestCase):
                     with self.assertRaises(RuntimeError) as ctx:
                         terminate_process_tree(proc, grace=0.05, proc_os=self.iso)
                     message = str(ctx.exception).lower()
+                    self.assertNotIn("did not exit", message)
                     self.assertIn("unconfirmed", message)
                     self.assertIn("tree", message)
                     self.assertEqual(self.iso.tree_kills, [54325, 54325])
@@ -403,18 +404,6 @@ class ControllerIsolationTests(unittest.TestCase):
                     )
                 self.assertIsNotNone(proc.poll(), "owned handle fallback must actually terminate the process")
                 self.assertGreaterEqual(proc.kill_calls, 1)
-
-    def test_windows_unconfirmed_tree_cleanup_is_not_reported_as_success(self):
-        self.iso.windows = True
-        self.iso.set_tree_result(False)
-        proc = StubbornProc(pid=54326, kill_releases=True)
-        with self.assertRaises(RuntimeError) as ctx:
-            terminate_process_tree(proc, grace=0.05, proc_os=self.iso)
-        message = str(ctx.exception).lower()
-        self.assertIn("unconfirmed", message)
-        self.assertNotIn("did not exit", message)
-        self.assertIsNotNone(proc.poll(), "direct root process must still be reclaimed")
-        self.assertEqual(self.iso.tree_kills, [54326, 54326])
 
     def test_already_exited_process_before_cleanup_is_unconfirmed_without_stale_signal(self):
         for windows in (True, False):
@@ -431,25 +420,27 @@ class ControllerIsolationTests(unittest.TestCase):
                 self.assertEqual(proc.signals, [])
                 self.assertEqual(proc.wait_calls, 0)
 
-    def test_cross_launcher_pid_without_identity_is_refused(self):
-        result = terminate_cross_launcher_process(4242, identity=None, proc_os=self.iso)
-        self.assertTrue(result.startswith("refused"), result)
-        self.assertEqual(self.iso.tree_kills, [])
-        self.assertEqual(self.iso.group_signals, [])
-
-    def test_cross_launcher_pid_reuse_is_refused(self):
-        self.iso.set_start_result((True, 999))
-        result = terminate_cross_launcher_process(4242, identity=123, proc_os=self.iso)
-        self.assertIn("identity changed", result)
-        self.assertEqual(self.iso.tree_kills, [])
-        self.assertEqual(self.iso.group_signals, [])
-
-    def test_cross_launcher_dead_pid_reports_already_exited(self):
-        self.iso.set_start_result((False, None))
-        result = terminate_cross_launcher_process(4242, identity=123, proc_os=self.iso)
-        self.assertEqual(result, "already-exited")
-        self.assertEqual(self.iso.tree_kills, [])
-        self.assertEqual(self.iso.group_signals, [])
+    def test_cross_launcher_rejects_unsafe_pids_without_signalling(self):
+        cases = (
+            ("missing", None, (True, 123), "refused"),
+            ("reused", 123, (True, 999), "identity changed"),
+            ("dead", 123, (False, None), "already-exited"),
+            ("unverifiable", 123, (True, None), "cannot be verified"),
+        )
+        for label, identity, state, expected in cases:
+            for windows in (True, False):
+                with self.subTest(case=label, windows=windows):
+                    iso = IsolatedProcessOs(windows=windows)
+                    iso.set_start_result(state)
+                    result = terminate_cross_launcher_process(4242, identity=identity, proc_os=iso, grace=0.1)
+                    if label == "dead":
+                        self.assertEqual(result, expected)
+                    elif label == "missing":
+                        self.assertTrue(result.startswith(expected), result)
+                    else:
+                        self.assertIn(expected, result)
+                    self.assertEqual(iso.tree_kills, [])
+                    self.assertEqual(iso.group_signals, [])
 
     def test_cross_launcher_verified_identity_terminates_once(self):
         results = [(True, 123), (False, None)]
@@ -461,18 +452,6 @@ class ControllerIsolationTests(unittest.TestCase):
         self.assertEqual(second, "terminated", "ServiceHandle close must be idempotent")
         self.assertEqual(self.iso.tree_kills, [4242])
         self.assertEqual(self.iso.group_signals, [])
-
-    def test_cross_launcher_unverifiable_identity_is_refused_without_signal(self):
-        self.iso.set_start_result((True, None))
-        for windows in (True, False):
-            with self.subTest(windows=windows):
-                self.iso.windows = windows
-                self.iso.tree_kills.clear()
-                self.iso.group_signals.clear()
-                result = terminate_cross_launcher_process(4242, identity=123, proc_os=self.iso, grace=0.1)
-                self.assertIn("cannot be verified", result)
-                self.assertEqual(self.iso.tree_kills, [])
-                self.assertEqual(self.iso.group_signals, [])
 
     def test_cross_launcher_identity_reuse_while_waiting_never_signals_again(self):
         for windows in (True, False):
@@ -1093,59 +1072,40 @@ class BrowserCloseSafetyTests(unittest.TestCase):
         self.assertEqual(self.iso.group_signals, [])
         self.assertEqual(proc.signals, [])
 
-    def test_close_command_broken_pipe_and_driver_exit_one_is_unconfirmed(self):
-        proc = FakeProc(pid=61103)
+    def test_nonzero_driver_exit_never_confirms_browser_cleanup(self):
+        cases = (
+            ("broken-pipe", None, "brokenpipeerror"),
+            ("browser-live", {"ok": False, "browser_exited": False, "error": "browser process did not exit"},
+             "browser process did not exit"),
+            ("confirmed-reply", {"ok": True, "browser_exited": True}, ""),
+        )
+        for label, reply, detail in cases:
+            with self.subTest(case=label):
+                proc = FakeProc(pid=61103)
+                proc.returncode = 1
+                iso = IsolatedProcessOs()
 
-        def call(payload, timeout=45):
-            proc._alive = False
-            proc.returncode = 1
-            raise BrokenPipeError("driver pipe closed")
+                def call(payload, timeout=45, *, proc=proc, reply=reply):
+                    if reply is None:
+                        proc._alive = False
+                        raise BrokenPipeError("driver pipe closed")
+                    if not reply["browser_exited"]:
+                        proc._alive = False
+                    return reply
 
-        browser = _fake_browser(proc, call, self.iso)
-        with self.assertRaises(ProcessTreeUnconfirmedError) as ctx:
-            browser.close()
-        message = str(ctx.exception).lower()
-        self.assertIn("unconfirmed", message)
-        self.assertIn("brokenpipeerror", message)
-        self.assertIn("driver exited with code 1", message)
-        self.assertFalse(browser._cleanup_confirmed)
-        self.assertEqual(self.iso.tree_kills, [], "must not taskkill a stale driver PID")
-        self.assertEqual(self.iso.group_signals, [])
-        self.assertEqual(proc.signals, [])
-
-    def test_close_reply_without_browser_exit_is_unconfirmed(self):
-        proc = FakeProc(pid=61104)
-
-        def call(payload, timeout=45):
-            proc._alive = False
-            proc.returncode = 1
-            return {"ok": False, "browser_exited": False, "error": "browser process did not exit"}
-
-        browser = _fake_browser(proc, call, self.iso)
-        with self.assertRaises(ProcessTreeUnconfirmedError) as ctx:
-            browser.close()
-        message = str(ctx.exception).lower()
-        self.assertIn("browser process did not exit", message)
-        self.assertIn("driver exited with code 1", message)
-        self.assertFalse(browser._cleanup_confirmed)
-        self.assertEqual(self.iso.tree_kills, [])
-        self.assertEqual(proc.signals, [])
-
-    def test_confirmed_reply_but_driver_nonzero_exit_is_unconfirmed(self):
-        proc = FakeProc(pid=61105)
-        proc.returncode = 1
-
-        def call(payload, timeout=45):
-            return {"ok": True, "browser_exited": True}
-
-        browser = _fake_browser(proc, call, self.iso)
-        with self.assertRaises(ProcessTreeUnconfirmedError) as ctx:
-            browser.close()
-        message = str(ctx.exception).lower()
-        self.assertIn("driver exited with code 1", message)
-        self.assertFalse(browser._cleanup_confirmed)
-        self.assertEqual(self.iso.tree_kills, [])
-        self.assertEqual(proc.signals, [])
+                browser = _fake_browser(proc, call, iso)
+                with self.assertRaises(ProcessTreeUnconfirmedError) as ctx:
+                    browser.close()
+                message = str(ctx.exception).lower()
+                if detail:
+                    self.assertIn(detail, message)
+                self.assertIn("driver exited with code 1", message)
+                if reply is None:
+                    self.assertIn("unconfirmed", message)
+                self.assertFalse(browser._cleanup_confirmed)
+                self.assertEqual(iso.tree_kills, [], "must not taskkill a stale driver PID")
+                self.assertEqual(iso.group_signals, [])
+                self.assertEqual(proc.signals, [])
 
 
 if __name__ == "__main__":

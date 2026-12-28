@@ -88,6 +88,13 @@ def find_chrome() -> str | None:
     return None
 
 
+def start_server_thread(server):
+    # shutdown() waits for the next poll. Keep short-lived loopback fixtures responsive.
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
+    thread.start()
+    return thread
+
+
 class MockImageServer:
     """Loopback OpenAI-compatible image endpoint returning deterministic fixtures."""
 
@@ -103,8 +110,7 @@ class MockImageServer:
         self.port = self._server.server_port
         self.base_url = f"http://127.0.0.1:{self.port}/v1"
         self.alt_base_url = f"http://127.0.0.1:{self.port}/alt/v1"
-        self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
-        self._thread.start()
+        self._thread = start_server_thread(self._server)
 
     def close(self):
         self._server.shutdown()

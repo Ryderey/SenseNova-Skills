@@ -197,21 +197,15 @@ class SensenovaPayloadTests(unittest.TestCase):
         )
 
     def test_u16_payload_defaults(self) -> None:
-        payload = self.client.build_payload("draw", DEFAULT_MODEL, size="2048x2048")
-        self.assertEqual(payload["response_format"], "b64_json")
-        self.assertEqual(payload["output_format"], "png")
-        self.assertTrue(payload["prompt_extend"])
-        self.assertTrue(payload["self_correction"])
-        self.assertFalse(payload["watermark"])
-        self.assertEqual(payload["n"], 1)
-
-    def test_fast_payload_supports_u16_fields(self) -> None:
-        payload = self.client.build_payload("draw", FAST_MODEL, size="2048x2048")
-        self.assertEqual(payload["response_format"], "b64_json")
-        self.assertEqual(payload["output_format"], "png")
-        self.assertTrue(payload["prompt_extend"])
-        self.assertTrue(payload["self_correction"])
-        self.assertFalse(payload["watermark"])
+        for model in (DEFAULT_MODEL, FAST_MODEL):
+            with self.subTest(model=model):
+                payload = self.client.build_payload("draw", model, size="2048x2048")
+                self.assertEqual(payload["response_format"], "b64_json")
+                self.assertEqual(payload["output_format"], "png")
+                self.assertTrue(payload["prompt_extend"])
+                self.assertTrue(payload["self_correction"])
+                self.assertFalse(payload["watermark"])
+                self.assertEqual(payload["n"], 1)
 
     def test_sizes_and_dimension_validation(self) -> None:
         self.assertEqual(self.client._resolve_size("2K", "1:1"), "2048x2048")
@@ -248,10 +242,6 @@ class SensenovaPayloadTests(unittest.TestCase):
                 self.assertEqual(
                     self.client._resolve_size("2K", ratio), size
                 )
-
-    def test_u16_uses_official_recommended_widescreen_2k_sizes(self) -> None:
-        self.assertEqual(self.client._resolve_size("2K", "16:9"), "2720x1536")
-        self.assertEqual(self.client._resolve_size("2K", "9:16"), "1536x2720")
 
     def test_local_data_and_remote_images_become_validated_data_urls(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

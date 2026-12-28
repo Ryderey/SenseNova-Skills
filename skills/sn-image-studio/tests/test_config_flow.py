@@ -39,6 +39,7 @@ from support_fixtures import (  # noqa: E402
     clean_env,
     fake_key,
     http_json,
+    start_server_thread,
 )
 
 IMAGES_CLI = STUDIO_DIR / "scripts" / "images.py"
@@ -83,7 +84,7 @@ DOTENV_ENV_PROBE = (
     "from dotenv import load_dotenv;"
     "load_dotenv(dotenv_path=sys.argv[1], override=False);"
     "fields = ('SN_IMAGE_GEN_API_KEY', 'SN_IMAGE_GEN_BASE_URL', 'SN_IMAGE_GEN_MODEL',"
-    f" 'SENSENOVA_API_KEY', 'OTHER_SETTING', {KELVIN_KEY_FIELD!r});"
+    f" 'SENSENOVA_API_KEY', 'OTHER_SETTING', 'UPPER_REF', {KELVIN_KEY_FIELD!r});"
     "print(json.dumps({name: os.environ.get(name, '') for name in fields}, ensure_ascii=False))"
 )
 
@@ -152,49 +153,35 @@ class EndpointSwitchTests(unittest.TestCase):
         self.assertEqual(posts[0]["auth"], f"Bearer {self.key_a}")
         self.assertEqual(generations_on(self.mock, "/v1"), [], "endpoint A must receive nothing after the switch")
 
-    def test_quoted_key_with_comment_normalizes_and_still_requires_confirm(self):
-        cfg, dotenv = self.child_config(
-            f'SN_IMAGE_GEN_API_KEY="{self.key_a}" # trailing comment\n'
-            f"SN_IMAGE_GEN_BASE_URL={self.mock.base_url}\n",
+    def test_normalized_key_requires_confirmation_before_runner_switches_endpoint(self):
+        cases = (
+            ("quoted", f'"{self.key_a}" # trailing comment', {}),
+            ("reference", "${DEMO_LOCAL_VAR}", {"DEMO_LOCAL_VAR": self.key_a}),
         )
-        self.assertEqual(cfg.resolve()["api_key"], self.key_a)
-        with self.assertRaises(StudioError) as ctx:
-            cfg.save({"api_key": "", "base_url": self.mock.alt_base_url, "model": MODEL})
-        self.assertEqual(ctx.exception.code, "endpointKeyConfirm")
-        self.assertEqual(generations_on(self.mock, "/alt/v1"), [])
-        token = ctx.exception.params["confirmation_token"]
-        saved = cfg.save({"api_key": "", "base_url": self.mock.alt_base_url,
-                          "model": MODEL, "endpoint_confirmation_token": token})
-        self.assertTrue(saved["configured"])
-        save_dir = self.root / "引号 输出"
-        run_image_call(cfg, "引号注释 Key 切换", [], save_dir / "out.png", save_dir / "prompt.txt",
-                       aspect_ratio="1:1", image_size="2k", allowed_root=save_dir)
-        posts = generations_on(self.mock, "/alt/v1")
-        self.assertEqual(len(posts), 1, posts)
-        self.assertEqual(posts[0]["auth"], f"Bearer {self.key_a}", "comment must not leak into the credential")
-        self.assertEqual(generations_on(self.mock, "/v1"), [])
-
-    def test_variable_reference_key_requires_confirm_and_runner_uses_expanded_key(self):
-        cfg, dotenv = self.child_config(
-            f"SN_IMAGE_GEN_API_KEY=${{DEMO_LOCAL_VAR}}\nSN_IMAGE_GEN_BASE_URL={self.mock.base_url}\n",
-            proc={"DEMO_LOCAL_VAR": self.key_a},
-        )
-        self.assertEqual(cfg.resolve()["api_key"], self.key_a)
-        with self.assertRaises(StudioError) as ctx:
-            cfg.save({"api_key": "", "base_url": self.mock.alt_base_url, "model": MODEL})
-        self.assertEqual(ctx.exception.code, "endpointKeyConfirm")
-        self.assertEqual(generations_on(self.mock, "/alt/v1"), [])
-        token = ctx.exception.params["confirmation_token"]
-        saved = cfg.save({"api_key": "", "base_url": self.mock.alt_base_url,
-                          "model": MODEL, "endpoint_confirmation_token": token})
-        self.assertTrue(saved["configured"])
-        save_dir = self.root / "变量 输出"
-        run_image_call(cfg, "变量引用 Key 切换", [], save_dir / "out.png", save_dir / "prompt.txt",
-                       aspect_ratio="1:1", image_size="2k", allowed_root=save_dir)
-        posts = generations_on(self.mock, "/alt/v1")
-        self.assertEqual(len(posts), 1, posts)
-        self.assertEqual(posts[0]["auth"], f"Bearer {self.key_a}")
-        self.assertEqual(generations_on(self.mock, "/v1"), [])
+        for label, value, proc in cases:
+            with self.subTest(key_format=label):
+                self.mock.reset()
+                cfg, dotenv = self.child_config(
+                    f"SN_IMAGE_GEN_API_KEY={value}\nSN_IMAGE_GEN_BASE_URL={self.mock.base_url}\n", proc=proc,
+                )
+                before = dotenv.read_bytes()
+                self.assertEqual(cfg.resolve()["api_key"], self.key_a)
+                body = {"api_key": "", "base_url": self.mock.alt_base_url, "model": MODEL}
+                with self.assertRaises(StudioError) as ctx:
+                    cfg.save(body)
+                self.assertEqual(ctx.exception.code, "endpointKeyConfirm")
+                self.assertEqual(dotenv.read_bytes(), before)
+                self.assertEqual(self.mock.requests, [])
+                token = ctx.exception.params["confirmation_token"]
+                saved = cfg.save({**body, "endpoint_confirmation_token": token})
+                self.assertTrue(saved["configured"])
+                save_dir = self.root / f"{label} 输出"
+                run_image_call(cfg, "端点切换", [], save_dir / "out.png", save_dir / "prompt.txt",
+                               aspect_ratio="1:1", image_size="2k", allowed_root=save_dir)
+                posts = generations_on(self.mock, "/alt/v1")
+                self.assertEqual(len(posts), 1, posts)
+                self.assertEqual(posts[0]["auth"], f"Bearer {self.key_a}")
+                self.assertEqual(generations_on(self.mock, "/v1"), [])
 
     def test_shared_key_plus_new_image_key_switches_endpoint_and_authorizes_new_key(self):
         cfg, dotenv = self.child_config(
@@ -211,24 +198,6 @@ class EndpointSwitchTests(unittest.TestCase):
         self.assertEqual(len(posts), 1)
         self.assertEqual(posts[0]["auth"], f"Bearer {key_b}", "runner must send the new image-specific key")
         self.assertNotIn(self.key_shared, posts[0]["auth"])
-
-    def test_legacy_alias_and_blank_process_key_resolution_and_runner_env(self):
-        dotenv = write_env(self.root / "legacy.env", "SN_API_KEY=legacy-fake-key\nSN_IMAGE_GEN_BASE_URL=http://127.0.0.1:9/v1\n")
-        cfg = Configuration(dotenv, environ={})
-        self.assertEqual(cfg.resolve()["api_key"], "legacy-fake-key")
-        self.assertEqual(cfg.resolve()["key_source"], "SN_API_KEY")
-        env = cfg.runner_env()
-        self.assertEqual(env["SN_IMAGE_GEN_API_KEY"], "legacy-fake-key")
-        self.assertFalse("SN_API_KEY-injected" in json.dumps(env))
-        # Blank process variable shadows the file value for resolve and runner alike.
-        blank = Configuration(dotenv, environ={"SN_API_KEY": ""})
-        self.assertEqual(blank.resolve()["api_key"], "")
-        self.assertIsNone(blank.runner_env().get("SN_IMAGE_GEN_API_KEY"), "runner must not backfill the file secret")
-        # Explicit file wins over discovery; parent .env stays unread.
-        parent = self.root / "父 项目"
-        write_env(parent / ".env", "SENSENOVA_API_KEY=parent-fake-key\n")
-        explicit = Configuration(self.root / "legacy.env", environ={}, cwd=parent)
-        self.assertEqual(explicit.resolve()["api_key"], "legacy-fake-key")
 
     def test_snapshot_keeps_its_credential_when_file_adds_specific_key_later(self):
         cfg, dotenv = self.child_config(
@@ -487,8 +456,7 @@ class R4ControlCharPreflightTests(unittest.TestCase):
         )
         assets = studio_module.Assets(self.root / "assets")
         server = studio_module.make_server(0, store, cfg, assets, config_guard=guard)
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
+        thread = start_server_thread(server)
         try:
             body = {
                 "request_id": "web-r4-bad", "session_id": "r4", "sample_id": self.gen_id,
@@ -623,8 +591,7 @@ class DirectHttpAndCliConfirmTests(unittest.TestCase):
         )
         self._thread_guard.guard_server(self._server)
         self.port = self._server.server_port
-        self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
-        self._thread.start()
+        self._thread = start_server_thread(self._server)
         self.base = f"http://127.0.0.1:{self.port}"
 
     def _teardown(self):
@@ -843,8 +810,7 @@ class RoundFourConfigSaveTests(unittest.TestCase):
         guard = ThreadExceptionGuard()
         guard.install()
         guard.guard_server(server)
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
+        thread = start_server_thread(server)
         failures = []
         try:
             yield f"http://127.0.0.1:{server.server_port}", cfg, store, server
@@ -892,171 +858,140 @@ class RoundFourConfigSaveTests(unittest.TestCase):
             if mode == "http" else self.save_cli(dotenv, body, environ=environ)
         )
 
-    def assert_saved(self, mode: str, outcome, payload: dict):
-        code, _payload = outcome
+    def assert_saved(self, mode: str, outcome):
+        code, payload = outcome
         expected = 200 if mode == "http" else 0
         self.assertEqual(code, expected, payload)
         self.assertTrue(payload.get("configured"), payload)
 
-    def test_report_sample_one_multiline_key_like_line_http_cli(self):
-        shared = fake_key()
-        base = "http://127.0.0.1:9/v1"
-        other_value = "first\nSN_IMAGE_GEN_API_KEY=placeholder\nlast"
-        other_block = f"OTHER_SETTING='{other_value}'"
-        template = (
-            f"SENSENOVA_API_KEY={shared}\n"
-            f"SN_IMAGE_GEN_BASE_URL={base}\n"
-            f"{other_block}\n"
-        )
-        actions = [
-            ("same-key", shared, shared),
-            ("new-key", fake_key(), None),
-            ("blank-key", "", shared),
-        ]
+    def _check_rewrites(self, label, template, shared, base, preserved, check_text, *, dedicated=""):
+        # Each invocation starts from the same bytes. Probe that template once,
+        # then check every independently saved file with a fresh dotenv process.
+        baseline = self.write_fixture(f"{label}-before", template)
+        before = self.dotenv_env(baseline)
+        for field, value in preserved.items():
+            self.assertEqual(before[field], value, field)
+        self.assertEqual(before["SN_IMAGE_GEN_API_KEY"], dedicated)
         for mode in ("http", "cli"):
-            for label, entered, expected_key in actions:
-                resolved_key = entered if expected_key is None else expected_key
-                with self.subTest(mode=mode, action=label):
-                    dotenv = self.write_fixture(f"r4-s1-{mode}-{label}", template)
-                    before = self.dotenv_env(dotenv)
-                    self.assertEqual(before["OTHER_SETTING"], other_value)
-                    self.assertEqual(before["SENSENOVA_API_KEY"], shared)
+            for action, entered in (("same-key", shared), ("new-key", fake_key()), ("blank-key", "")):
+                with self.subTest(case=label, mode=mode, action=action):
+                    dotenv = self.write_fixture(f"{label}-{mode}-{action}", template)
                     body = {"api_key": entered, "base_url": base, "model": MODEL}
                     outcome = self.save_via(mode, dotenv, body)
-                    self.assert_saved(mode, outcome, outcome[1])
-                    payload = outcome[1]
-                    dumped = json.dumps(payload, ensure_ascii=False)
+                    self.assert_saved(mode, outcome)
+                    dumped = json.dumps(outcome[1], ensure_ascii=False)
                     self.assertNotIn(shared, dumped)
                     if entered:
                         self.assertNotIn(entered, dumped)
                     raw = dotenv.read_text(encoding="utf-8")
-                    self.assertEqual(raw.count(other_block), 1, raw)
-                    self.assertNotIn(entered or shared, other_block)
+                    check_text(raw, entered)
                     after = self.dotenv_env(dotenv)
-                    self.assertEqual(after["OTHER_SETTING"], other_value)
-                    self.assertEqual(after["SENSENOVA_API_KEY"], shared)
-                    outside = raw.replace(other_block, "")
-                    if entered:
-                        self.assertEqual(after["SN_IMAGE_GEN_API_KEY"], entered)
-                        self.assertEqual(outside.count("SN_IMAGE_GEN_API_KEY="), 1, raw)
-                    else:
-                        self.assertEqual(after.get("SN_IMAGE_GEN_API_KEY", ""), "")
-                        self.assertEqual(outside.count("SN_IMAGE_GEN_API_KEY="), 0, raw)
+                    for field, value in preserved.items():
+                        self.assertEqual(after[field], value, field)
+                    self.assertEqual(after["SN_IMAGE_GEN_API_KEY"], entered or dedicated)
                     resolved = Configuration(dotenv, environ=clean_env()).resolve()
-                    self.assertEqual(resolved["api_key"], resolved_key)
-                    self.assertEqual(resolved["base_url"], base)
-
-    def test_report_sample_two_multiline_url_line_and_comment_http_cli(self):
-        shared = fake_key()
-        base = "http://127.0.0.1:8/v1"
-        other_value = "first\nSN_IMAGE_GEN_BASE_URL=example\nlast"
-        other_block = f"OTHER_SETTING='{other_value}'"
-        template = (
-            f"SENSENOVA_API_KEY={shared}\n"
-            f"SN_IMAGE_GEN_BASE_URL={base} # keep endpoint comment\n"
-            f"SN_IMAGE_GEN_MODEL={MODEL}\n"
-            f"{other_block}\n"
-        )
-        actions = [
-            ("same-key", shared, shared),
-            ("new-key", fake_key(), None),
-            ("blank-key", "", shared),
-        ]
-        for mode in ("http", "cli"):
-            for label, entered, expected_key in actions:
-                resolved_key = entered if expected_key is None else expected_key
-                with self.subTest(mode=mode, action=label):
-                    dotenv = self.write_fixture(f"r4-s2-{mode}-{label}", template)
-                    before = self.dotenv_env(dotenv)
-                    self.assertEqual(before["OTHER_SETTING"], other_value)
-                    self.assertEqual(before["SN_IMAGE_GEN_BASE_URL"], base)
-                    body = {"api_key": entered, "base_url": base, "model": MODEL}
-                    outcome = self.save_via(mode, dotenv, body)
-                    self.assert_saved(mode, outcome, outcome[1])
-                    payload = outcome[1]
-                    dumped = json.dumps(payload, ensure_ascii=False)
-                    self.assertNotIn(shared, dumped)
-                    if entered:
-                        self.assertNotIn(entered, dumped)
-                    raw = dotenv.read_text(encoding="utf-8")
-                    self.assertEqual(raw.count(other_block), 1, raw)
-                    self.assertEqual(raw.count("# keep endpoint comment"), 1, raw)
-                    before_other = raw.split("OTHER_SETTING=", 1)[0]
-                    top_lines = [
-                        line for line in before_other.splitlines()
-                        if line.lower().startswith("sn_image_gen_base_url=")
-                    ]
-                    self.assertEqual(len(top_lines), 1, raw)
-                    self.assertIn("# keep endpoint comment", top_lines[0])
-                    after = self.dotenv_env(dotenv)
-                    self.assertEqual(after["OTHER_SETTING"], other_value)
-                    self.assertEqual(after["SN_IMAGE_GEN_BASE_URL"], base)
-                    self.assertEqual(after["SENSENOVA_API_KEY"], shared)
-                    outside = raw.replace(other_block, "")
-                    if entered:
-                        self.assertEqual(after["SN_IMAGE_GEN_API_KEY"], entered)
-                        self.assertEqual(outside.count("SN_IMAGE_GEN_API_KEY="), 1, raw)
-                    else:
-                        self.assertEqual(after.get("SN_IMAGE_GEN_API_KEY", ""), "")
-                        self.assertEqual(outside.count("SN_IMAGE_GEN_API_KEY="), 0, raw)
-                    resolved = Configuration(dotenv, environ=clean_env()).resolve()
-                    self.assertEqual(resolved["api_key"], resolved_key)
+                    self.assertEqual(resolved["api_key"], entered or shared)
+                    self.assertEqual(resolved["key_source"],
+                                     "SN_IMAGE_GEN_API_KEY" if entered or dedicated else "SENSENOVA_API_KEY")
                     self.assertEqual(resolved["base_url"], base)
                     self.assertEqual(resolved["model"], MODEL)
 
-    @unittest.skipUnless(os.name == "nt", "Windows case-insensitive environment semantics")
-    def test_report_sample_three_windows_lowercase_reference_and_duplicates_http_cli(self):
+    def test_preserve_dotenv_bindings_http_cli(self):
         shared = fake_key()
         base = "http://127.0.0.1:9/v1"
-        ref_block = "OTHER_SETTING=${sn_image_gen_base_url}"
-        template = (
-            f"SENSENOVA_API_KEY={shared}\n"
-            f"sn_image_gen_base_url={base} # keep lower endpoint\n"
-            f"SN_IMAGE_GEN_MODEL={MODEL}\n"
-            f"{ref_block}\n"
-        )
-        actions = [
-            ("same-key", shared, shared),
-            ("new-key", fake_key(), None),
-            ("blank-key", "", shared),
-        ]
-        for mode in ("http", "cli"):
-            for label, entered, expected_key in actions:
-                resolved_key = entered if expected_key is None else expected_key
-                with self.subTest(mode=mode, action=label):
-                    dotenv = self.write_fixture(f"r4-s3-{mode}-{label}", template)
-                    before = self.dotenv_env(dotenv)
-                    self.assertEqual(before["OTHER_SETTING"], base)
-                    self.assertEqual(before["SN_IMAGE_GEN_BASE_URL"], base)
-                    self.assertEqual(before["SENSENOVA_API_KEY"], shared)
-                    body = {"api_key": entered, "base_url": base, "model": MODEL}
-                    outcome = self.save_via(mode, dotenv, body)
-                    self.assert_saved(mode, outcome, outcome[1])
-                    payload = outcome[1]
-                    dumped = json.dumps(payload, ensure_ascii=False)
-                    self.assertNotIn(shared, dumped)
-                    if entered:
-                        self.assertNotIn(entered, dumped)
-                    raw = dotenv.read_text(encoding="utf-8")
-                    self.assertEqual(raw.count(ref_block), 1, raw)
-                    self.assertEqual(raw.count("# keep lower endpoint"), 1, raw)
-                    self.assertEqual(raw.lower().count("sn_image_gen_base_url="), 1, raw)
-                    before_other = raw.split("OTHER_SETTING=", 1)[0]
-                    self.assertIn("# keep lower endpoint", before_other)
-                    after = self.dotenv_env(dotenv)
-                    self.assertEqual(after["OTHER_SETTING"], base)
-                    self.assertEqual(after["SN_IMAGE_GEN_BASE_URL"], base)
-                    self.assertEqual(after["SENSENOVA_API_KEY"], shared)
-                    outside = raw.replace(ref_block, "")
-                    if entered:
-                        self.assertEqual(after["SN_IMAGE_GEN_API_KEY"], entered)
-                        self.assertEqual(outside.count("SN_IMAGE_GEN_API_KEY="), 1, raw)
-                    else:
-                        self.assertEqual(after.get("SN_IMAGE_GEN_API_KEY", ""), "")
-                        self.assertEqual(outside.count("SN_IMAGE_GEN_API_KEY="), 0, raw)
-                    resolved = Configuration(dotenv, environ=clean_env()).resolve()
-                    self.assertEqual(resolved["api_key"], resolved_key)
-                    self.assertEqual(resolved["base_url"], base)
+        common = f"SENSENOVA_API_KEY={shared}\nSN_IMAGE_GEN_BASE_URL={base}\n"
+        fields = {"SENSENOVA_API_KEY": shared, "SN_IMAGE_GEN_BASE_URL": base}
+
+        def multiline(raw, entered, block):
+            self.assertEqual(raw.count(block), 1, raw)
+            self.assertEqual(raw.replace(block, "").count("SN_IMAGE_GEN_API_KEY="), int(bool(entered)), raw)
+
+        def commented_url(raw, entered):
+            multiline(raw, entered, url_block)
+            self.assertEqual(raw.count("# keep endpoint comment"), 1, raw)
+            lines = [line for line in raw.split("OTHER_SETTING=", 1)[0].splitlines()
+                     if line.lower().startswith("sn_image_gen_base_url=")]
+            self.assertEqual(len(lines), 1, raw)
+            self.assertIn("# keep endpoint comment", lines[0])
+
+        key_value = "first\nSN_IMAGE_GEN_API_KEY=placeholder\nlast"
+        key_block = f"OTHER_SETTING='{key_value}'"
+        with self.subTest(template="multiline-key"):
+            self._check_rewrites("multiline-key", common + key_block + "\n", shared, base,
+                                 {**fields, "OTHER_SETTING": key_value},
+                                 lambda raw, entered: multiline(raw, entered, key_block))
+
+        url_value = "first\nSN_IMAGE_GEN_BASE_URL=example\nlast"
+        url_block = f"OTHER_SETTING='{url_value}'"
+        url = "http://127.0.0.1:8/v1"
+        template = (f"SENSENOVA_API_KEY={shared}\nSN_IMAGE_GEN_BASE_URL={url} # keep endpoint comment\n"
+                    f"SN_IMAGE_GEN_MODEL={MODEL}\n{url_block}\n")
+        with self.subTest(template="multiline-url"):
+            self._check_rewrites("multiline-url", template, shared, url,
+                                 {**fields, "SN_IMAGE_GEN_BASE_URL": url, "OTHER_SETTING": url_value}, commented_url)
+
+        other = "OTHER_SETTING=${SN_IMAGE_GEN_API_KEY}"
+
+        def duplicate(raw, entered):
+            self.assertEqual(raw.count(other), 1, raw)
+            self.assertEqual(raw.count("# keep"), 1, raw)
+
+        template = (f"SN_IMAGE_GEN_API_KEY=\n{other}\nSN_IMAGE_GEN_API_KEY={shared} # keep\n"
+                    f"SN_IMAGE_GEN_BASE_URL={base}\n")
+        with self.subTest(template="duplicate-key"):
+            self._check_rewrites("duplicate-key", template, shared, base,
+                                 {**fields, "OTHER_SETTING": "", "SENSENOVA_API_KEY": ""}, duplicate,
+                                 dedicated=shared)
+
+        def bare(raw, entered):
+            if entered:
+                self.assertNotIn("SN_IMAGE_GEN_API_KEY\n", raw)
+
+        with self.subTest(template="bare-declaration"):
+            template = "SN_IMAGE_GEN_API_KEY=placeholder\nSN_IMAGE_GEN_API_KEY\n" + common
+            self._check_rewrites("bare-declaration", template, shared, base, fields, bare)
+
+    @unittest.skipUnless(os.name == "nt", "Windows case-insensitive environment semantics")
+    def test_windows_dotenv_name_variants_http_cli(self):
+        shared = fake_key()
+        base = "http://127.0.0.1:9/v1"
+        ref = "OTHER_SETTING=${sn_image_gen_base_url}"
+        fields = {"SENSENOVA_API_KEY": shared, "SN_IMAGE_GEN_BASE_URL": base}
+        prefix = f"SENSENOVA_API_KEY={shared}\n"
+        common = prefix + f"SN_IMAGE_GEN_BASE_URL={base}\n"
+
+        def lowercase(raw, entered):
+            self.assertEqual(raw.count(ref), 1, raw)
+            self.assertEqual(raw.count("# keep lower endpoint"), 1, raw)
+            self.assertEqual(raw.lower().count("sn_image_gen_base_url="), 1, raw)
+            self.assertIn("# keep lower endpoint", raw.split("OTHER_SETTING=", 1)[0])
+            self.assertEqual(raw.replace(ref, "").count("SN_IMAGE_GEN_API_KEY="), int(bool(entered)), raw)
+
+        template = (prefix + f"sn_image_gen_base_url={base} # keep lower endpoint\n"
+                    f"SN_IMAGE_GEN_MODEL={MODEL}\n{ref}\n")
+        with self.subTest(template="lowercase"):
+            self._check_rewrites("lowercase", template, shared, base, {**fields, "OTHER_SETTING": base}, lowercase)
+
+        def shadowed(raw, entered):
+            self.assertEqual(raw.count(ref), 1, raw)
+            lines = [line for line in raw.splitlines() if line.startswith("sn_image_gen_base_url=")]
+            self.assertEqual(len(lines), 1, raw)
+            self.assertIn(base, lines[0])
+            self.assertIn("# keep", lines[0])
+
+        with self.subTest(template="shadowed"):
+            template = common + f"sn_image_gen_base_url={base} # keep\n{ref}\n"
+            self._check_rewrites("shadowed", template, shared, base, {**fields, "OTHER_SETTING": base}, shadowed)
+
+        kelvin_line = f"{KELVIN_KEY_FIELD}=placeholder # keep"
+
+        def kelvin(raw, entered):
+            self.assertEqual(raw.count(kelvin_line), 1, raw)
+            self.assertEqual(raw.replace(kelvin_line, "").count("SN_IMAGE_GEN_API_KEY="), int(bool(entered)), raw)
+
+        with self.subTest(template="kelvin"):
+            template = prefix + f"{kelvin_line}\nSN_IMAGE_GEN_BASE_URL={base}\n"
+            self._check_rewrites("kelvin", template, shared, base, {**fields, KELVIN_KEY_FIELD: "placeholder"}, kelvin)
 
         control_value = "first\nlast"
         control_block = f"OTHER_SETTING='{control_value}'"
@@ -1072,219 +1007,14 @@ class RoundFourConfigSaveTests(unittest.TestCase):
                 dotenv = self.write_fixture(f"r4-s3-{mode}-control", control_template)
                 body = {"api_key": "", "base_url": base, "model": MODEL}
                 outcome = self.save_via(mode, dotenv, body)
-                self.assert_saved(mode, outcome, outcome[1])
+                self.assert_saved(mode, outcome)
                 raw = dotenv.read_text(encoding="utf-8")
                 self.assertEqual(raw.count("# keep upper endpoint"), 1, raw)
                 self.assertEqual(raw.count(control_block), 1, raw)
                 self.assertEqual(raw.count("UPPER_REF=${SN_IMAGE_GEN_BASE_URL}"), 1, raw)
-                probe = subprocess.run(
-                    [sys.executable, "-B", "-X", "utf8", "-c",
-                     "import json, os, sys; from dotenv import load_dotenv;"
-                     "load_dotenv(dotenv_path=sys.argv[1], override=False);"
-                     "print(json.dumps({k: os.environ.get(k, '') for k in"
-                     " ('UPPER_REF', 'OTHER_SETTING', 'SENSENOVA_API_KEY')}))",
-                     str(dotenv)],
-                    env=clean_env(), capture_output=True, text=True, encoding="utf-8", check=True,
-                )
-                values = json.loads(probe.stdout.strip().splitlines()[-1])
+                values = self.dotenv_env(dotenv)
                 self.assertEqual(values["UPPER_REF"], base)
                 self.assertEqual(values["OTHER_SETTING"], control_value)
-
-    def test_report_s1_a_duplicate_key_definition_order_http_cli(self):
-        shared = fake_key()
-        base = "http://127.0.0.1:9/v1"
-        other_line = "OTHER_SETTING=${SN_IMAGE_GEN_API_KEY}"
-        key_line = f"SN_IMAGE_GEN_API_KEY={shared} # keep"
-        template = (
-            "SN_IMAGE_GEN_API_KEY=\n"
-            f"{other_line}\n"
-            f"{key_line}\n"
-            f"SN_IMAGE_GEN_BASE_URL={base}\n"
-        )
-        actions = [
-            ("same-key", shared, shared),
-            ("new-key", fake_key(), None),
-            ("blank-key", "", shared),
-        ]
-        for mode in ("http", "cli"):
-            for label, entered, expected_key in actions:
-                resolved_key = entered if expected_key is None else expected_key
-                with self.subTest(mode=mode, action=label):
-                    dotenv = self.write_fixture(f"r5-a-{mode}-{label}", template)
-                    before = self.dotenv_env(dotenv)
-                    self.assertEqual(before["OTHER_SETTING"], "")
-                    self.assertEqual(before["SN_IMAGE_GEN_API_KEY"], shared)
-                    body = {"api_key": entered, "base_url": base, "model": MODEL}
-                    outcome = self.save_via(mode, dotenv, body)
-                    self.assert_saved(mode, outcome, outcome[1])
-                    payload = outcome[1]
-                    dumped = json.dumps(payload, ensure_ascii=False)
-                    self.assertNotIn(shared, dumped)
-                    if entered:
-                        self.assertNotIn(entered, dumped)
-                    raw = dotenv.read_text(encoding="utf-8")
-                    self.assertEqual(raw.count(other_line), 1, raw)
-                    self.assertEqual(raw.count("# keep"), 1, raw)
-                    after = self.dotenv_env(dotenv)
-                    self.assertEqual(after["OTHER_SETTING"], "", "ordered reference must keep its earlier empty value")
-                    self.assertEqual(after["SN_IMAGE_GEN_API_KEY"], entered or shared)
-                    self.assertEqual(after["SENSENOVA_API_KEY"], "")
-                    resolved = Configuration(dotenv, environ=clean_env()).resolve()
-                    self.assertEqual(resolved["api_key"], resolved_key)
-                    self.assertEqual(resolved["key_source"], "SN_IMAGE_GEN_API_KEY")
-                    self.assertEqual(resolved["base_url"], base)
-
-    @unittest.skipUnless(os.name == "nt", "Windows case-insensitive environment semantics")
-    def test_report_s1_b_case_variant_shadowing_reference_http_cli(self):
-        shared = fake_key()
-        base = "http://127.0.0.1:9/v1"
-        ref_line = "OTHER_SETTING=${sn_image_gen_base_url}"
-        template = (
-            f"SENSENOVA_API_KEY={shared}\n"
-            f"SN_IMAGE_GEN_BASE_URL={base}\n"
-            f"sn_image_gen_base_url={base} # keep\n"
-            f"{ref_line}\n"
-        )
-        actions = [
-            ("same-key", shared, shared),
-            ("new-key", fake_key(), None),
-            ("blank-key", "", shared),
-        ]
-        for mode in ("http", "cli"):
-            for label, entered, expected_key in actions:
-                resolved_key = entered if expected_key is None else expected_key
-                with self.subTest(mode=mode, action=label):
-                    dotenv = self.write_fixture(f"r5-b-{mode}-{label}", template)
-                    before = self.dotenv_env(dotenv)
-                    self.assertEqual(before["OTHER_SETTING"], base)
-                    self.assertEqual(before["SN_IMAGE_GEN_BASE_URL"], base)
-                    body = {"api_key": entered, "base_url": base, "model": MODEL}
-                    outcome = self.save_via(mode, dotenv, body)
-                    self.assert_saved(mode, outcome, outcome[1])
-                    payload = outcome[1]
-                    dumped = json.dumps(payload, ensure_ascii=False)
-                    self.assertNotIn(shared, dumped)
-                    if entered:
-                        self.assertNotIn(entered, dumped)
-                    raw = dotenv.read_text(encoding="utf-8")
-                    self.assertEqual(raw.count(ref_line), 1, raw)
-                    lower_lines = [
-                        line for line in raw.splitlines()
-                        if line.startswith("sn_image_gen_base_url=")
-                    ]
-                    self.assertEqual(len(lower_lines), 1, raw)
-                    self.assertIn(base, lower_lines[0])
-                    self.assertIn("# keep", lower_lines[0])
-                    after = self.dotenv_env(dotenv)
-                    self.assertEqual(after["OTHER_SETTING"], base)
-                    self.assertEqual(after["SN_IMAGE_GEN_BASE_URL"], base)
-                    self.assertEqual(after["SENSENOVA_API_KEY"], shared)
-                    self.assertEqual(after["SN_IMAGE_GEN_API_KEY"], entered or "")
-                    resolved = Configuration(dotenv, environ=clean_env()).resolve()
-                    self.assertEqual(resolved["api_key"], resolved_key)
-                    self.assertEqual(
-                        resolved["key_source"],
-                        "SN_IMAGE_GEN_API_KEY" if entered else "SENSENOVA_API_KEY",
-                    )
-                    self.assertEqual(resolved["base_url"], base)
-
-    @unittest.skipUnless(os.name == "nt", "Windows case-insensitive environment semantics")
-    def test_report_s2_c_kelvin_name_is_not_dedicated_field_http_cli(self):
-        shared = fake_key()
-        base = "http://127.0.0.1:9/v1"
-        kelvin_line = f"{KELVIN_KEY_FIELD}=placeholder # keep"
-        template = (
-            f"SENSENOVA_API_KEY={shared}\n"
-            f"{kelvin_line}\n"
-            f"SN_IMAGE_GEN_BASE_URL={base}\n"
-        )
-        actions = [
-            ("same-key", shared, shared),
-            ("new-key", fake_key(), None),
-            ("blank-key", "", shared),
-        ]
-        for mode in ("http", "cli"):
-            for label, entered, expected_key in actions:
-                resolved_key = entered if expected_key is None else expected_key
-                with self.subTest(mode=mode, action=label):
-                    dotenv = self.write_fixture(f"r5-c-{mode}-{label}", template)
-                    before = self.dotenv_env(dotenv)
-                    self.assertEqual(before[KELVIN_KEY_FIELD], "placeholder")
-                    self.assertEqual(before["SN_IMAGE_GEN_API_KEY"], "")
-                    self.assertEqual(before["SENSENOVA_API_KEY"], shared)
-                    body = {"api_key": entered, "base_url": base, "model": MODEL}
-                    outcome = self.save_via(mode, dotenv, body)
-                    self.assert_saved(mode, outcome, outcome[1])
-                    payload = outcome[1]
-                    dumped = json.dumps(payload, ensure_ascii=False)
-                    self.assertNotIn(shared, dumped)
-                    if entered:
-                        self.assertNotIn(entered, dumped)
-                    raw = dotenv.read_text(encoding="utf-8")
-                    self.assertEqual(raw.count(kelvin_line), 1, raw)
-                    outside = raw.replace(kelvin_line, "")
-                    if entered:
-                        self.assertEqual(outside.count("SN_IMAGE_GEN_API_KEY="), 1, raw)
-                    else:
-                        self.assertEqual(outside.count("SN_IMAGE_GEN_API_KEY="), 0, raw)
-                    after = self.dotenv_env(dotenv)
-                    self.assertEqual(after[KELVIN_KEY_FIELD], "placeholder")
-                    self.assertEqual(after["SN_IMAGE_GEN_API_KEY"], entered or "")
-                    self.assertEqual(after["SENSENOVA_API_KEY"], shared)
-                    resolved = Configuration(dotenv, environ=clean_env()).resolve()
-                    self.assertEqual(resolved["api_key"], resolved_key)
-                    self.assertEqual(
-                        resolved["key_source"],
-                        "SN_IMAGE_GEN_API_KEY" if entered else "SENSENOVA_API_KEY",
-                    )
-                    self.assertEqual(resolved["base_url"], base)
-
-    def test_report_s2_d_bare_declaration_shadow_http_cli(self):
-        shared = fake_key()
-        base = "http://127.0.0.1:9/v1"
-        template = (
-            "SN_IMAGE_GEN_API_KEY=placeholder\n"
-            "SN_IMAGE_GEN_API_KEY\n"
-            f"SENSENOVA_API_KEY={shared}\n"
-            f"SN_IMAGE_GEN_BASE_URL={base}\n"
-        )
-        actions = [
-            ("same-key", shared, shared),
-            ("new-key", fake_key(), None),
-            ("blank-key", "", shared),
-        ]
-        for mode in ("http", "cli"):
-            for label, entered, expected_key in actions:
-                resolved_key = entered if expected_key is None else expected_key
-                with self.subTest(mode=mode, action=label):
-                    dotenv = self.write_fixture(f"r5-d-{mode}-{label}", template)
-                    before = self.dotenv_env(dotenv)
-                    self.assertEqual(before["SN_IMAGE_GEN_API_KEY"], "")
-                    self.assertEqual(before["SENSENOVA_API_KEY"], shared)
-                    body = {"api_key": entered, "base_url": base, "model": MODEL}
-                    outcome = self.save_via(mode, dotenv, body)
-                    self.assert_saved(mode, outcome, outcome[1])
-                    payload = outcome[1]
-                    dumped = json.dumps(payload, ensure_ascii=False)
-                    self.assertNotIn(shared, dumped)
-                    if entered:
-                        self.assertNotIn(entered, dumped)
-                    raw = dotenv.read_text(encoding="utf-8")
-                    if entered:
-                        self.assertNotIn(
-                            "SN_IMAGE_GEN_API_KEY\n", raw,
-                            "bare declaration must not shadow an explicitly written dedicated key",
-                        )
-                    after = self.dotenv_env(dotenv)
-                    self.assertEqual(after["SN_IMAGE_GEN_API_KEY"], entered or "")
-                    self.assertEqual(after["SENSENOVA_API_KEY"], shared)
-                    resolved = Configuration(dotenv, environ=clean_env()).resolve()
-                    self.assertEqual(resolved["api_key"], resolved_key)
-                    self.assertEqual(
-                        resolved["key_source"],
-                        "SN_IMAGE_GEN_API_KEY" if entered else "SENSENOVA_API_KEY",
-                    )
-                    self.assertEqual(resolved["base_url"], base)
 
     def test_report_s3_invalid_quote_rejected_without_writing_http_cli(self):
         shared = fake_key()
@@ -1447,7 +1177,7 @@ class RoundFourConfigSaveTests(unittest.TestCase):
                     {"api_key": "", "base_url": mock_a.base_url, "model": MODEL},
                     environ=overrides,
                 )
-                self.assert_saved(mode, outcome, outcome[1])
+                self.assert_saved(mode, outcome)
                 probe = self.dotenv_env(dotenv)
                 self.assertEqual(probe["SN_IMAGE_GEN_API_KEY"], key_a)
                 self.assertEqual(probe["SN_IMAGE_GEN_BASE_URL"], mock_a.base_url)

@@ -93,9 +93,7 @@ class TestBegin(TaskFilesTestCase):
         created = tf._created_at(marker["created_at"])
         self.assertIsNotNone(created)
         self.assertLess(datetime.now(timezone.utc) - created, timedelta(minutes=1))
-
-    def test_task_ids_are_unique(self) -> None:
-        self.assertNotEqual(self.begin(), self.begin())
+        self.assertNotEqual(task_dir, self.begin())
 
     def test_begin_leaves_nothing_when_lock_setup_fails(self) -> None:
         (self.root / tf.LOCK_DIRNAME).write_text("occupied", encoding="utf-8")
@@ -137,29 +135,21 @@ class TestGc(TaskFilesTestCase):
         self._counter += 1
         return f"dir{self._counter:03d}"
 
-    def test_removes_expired_marked_dir_with_contents(self) -> None:
-        child = self.prepare(hours=72, with_files=True)
-        report = tf.gc(root=self.root)
-        self.assertIn(str(child), report["removed"])
-        self.assertFalse(child.exists())
-
-    def test_removes_expired_unmarked_dir(self) -> None:
-        child = self.prepare(hours=72, marked=False)
-        report = tf.gc(root=self.root)
-        self.assertIn(str(child), report["removed"])
-        self.assertFalse(child.exists())
-
-    def test_keeps_recent_marked_dir(self) -> None:
-        child = self.prepare(hours=0)
-        report = tf.gc(root=self.root)
-        self.assertNotIn(str(child), report["removed"])
-        self.assertTrue(child.exists())
-
-    def test_keeps_recent_unmarked_dir(self) -> None:
-        child = self.prepare(hours=0, marked=False)
-        report = tf.gc(root=self.root)
-        self.assertNotIn(str(child), report["removed"])
-        self.assertTrue(child.exists())
+    def test_gc_respects_age_with_or_without_marker(self) -> None:
+        for hours in (72, 0):
+            for marked in (True, False):
+                with self.subTest(hours=hours, marked=marked):
+                    child = self.prepare(hours=hours, marked=marked, with_files=marked and hours == 72)
+                    lock = tf._lock_path(child)
+                    report = tf.gc(root=self.root)
+                    if hours == 72:
+                        self.assertIn(str(child), report["removed"])
+                        self.assertFalse(child.exists())
+                        if marked:
+                            self.assertFalse(lock.exists())
+                    else:
+                        self.assertNotIn(str(child), report["removed"])
+                        self.assertTrue(child.exists())
 
     def test_keeps_dir_locked_by_active_task_until_released(self) -> None:
         child = self.prepare(hours=72)
@@ -278,13 +268,6 @@ class TestGc(TaskFilesTestCase):
         self.assertTrue(creating.exists())
         self.assertNotIn(str(creating), report["locks_removed"])
         self.assertIn(str(creating), report["kept"])
-
-    def test_collected_dir_lock_file_is_removed(self) -> None:
-        child = self.prepare(hours=72)
-        lock = tf._lock_path(child)
-        report = tf.gc(root=self.root)
-        self.assertIn(str(child), report["removed"])
-        self.assertFalse(lock.exists())
 
     def test_skips_symlink_child_and_keeps_target(self) -> None:
         target = self._tmp / "outside-target"

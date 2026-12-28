@@ -7,6 +7,7 @@ restarts Studio and submits a real Runner task through /api/generations.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -55,6 +56,12 @@ class LiveStudio(StudioServerProcess):
 
     def __init__(self, root: Path, cwd: Path, env: dict, env_file: Path | None = None, proc_os=None):
         data_dir = root / f"studio-data-{uuid.uuid4().hex[:8]}"
+        # Own the server PID directly. The Windows venv redirector can exit
+        # while taskkill is still walking its tree. Keep the same venv paths.
+        base = getattr(sys, "_base_executable", None)
+        if (os.name == "nt" and sys.implementation.name == "cpython" and sys.prefix != sys.base_prefix
+                and base and not env.get("STUDIO_PYTHON") and proc_os is None):
+            env = dict(env, STUDIO_PYTHON=base, __PYVENV_LAUNCHER__=sys.executable)
         super().__init__(data_dir, env_file, env, cwd=cwd, proc_os=proc_os)
 
 
@@ -447,69 +454,45 @@ class RoundSevenLongLivedEnvironmentTests(unittest.TestCase):
         self.assertEqual(state2["base_url"], self.mock_a.base_url)
         self.assertIn("OTHER_SETTING=keep", dotenv.read_text(encoding="utf-8"))
 
-    def test_long_term_shared_key_authorized_endpoint_switch(self):
-        case = self.new_case_dir("shared-authorized")
-        dotenv = write_env(
-            case / ".env",
-            f"SN_IMAGE_GEN_BASE_URL={self.mock_a.base_url}\n"
-            f"SN_IMAGE_GEN_MODEL={MODEL}\n",
-        )
-        env = clean_env(SENSENOVA_API_KEY=self.key_a, SN_IMAGE_GEN_BASE_URL=self.mock_b.base_url)
-        with LiveStudio(self.root, case, env, env_file=dotenv) as server:
-            state = config_state(server)
-            body = {"api_key": "", "base_url": self.mock_b.base_url, "model": MODEL}
-            status, challenge = post_config(server, body, state["config_version"])
-            self.assertEqual((status, challenge.get("error_code")), (400, "endpointKeyConfirm"), challenge)
-            token = (challenge.get("error_params") or {}).get("confirmation_token")
-            self.assertTrue(token)
-            status, saved = post_config(
-                server, {**body, "endpoint_confirmation_token": token}, state["config_version"],
-            )
-            self.assertEqual(status, 200, saved)
-        self.assertIn(self.mock_b.base_url, dotenv.read_text(encoding="utf-8"))
-        self.reset_mocks(self.key_a, self.key_a)
-        with LiveStudio(
-            self.root, case, clean_env(SENSENOVA_API_KEY=self.key_a), env_file=dotenv,
-        ) as restarted:
-            run_generation(restarted, "shared-authorized")
-        counts = endpoint_requests(self.mock_a, self.mock_b)
-        self.assertEqual((counts["a"], counts["b"]), (0, 1), counts)
-        self.assertEqual(counts["b_auth_ok"], [True], counts)
-        self.assertEqual(counts["b_has_bearer"], [True], counts)
-
-    def test_long_term_project_reference_authorized_endpoint_switch(self):
-        case = self.new_case_dir("project-authorized")
-        dotenv = write_env(
-            case / ".env",
-            "SN_IMAGE_GEN_API_KEY=${R7_PROJECT_IMAGE_KEY}\n"
-            f"SN_IMAGE_GEN_BASE_URL={self.mock_a.base_url}\n"
-            f"SN_IMAGE_GEN_MODEL={MODEL}\n",
-        )
-        long_term = {"R7_PROJECT_IMAGE_KEY": self.key_a}
-        env = clean_env(**long_term, SN_IMAGE_GEN_BASE_URL=self.mock_b.base_url)
-        with LiveStudio(self.root, case, env, env_file=dotenv) as server:
-            state = config_state(server)
-            body = {"api_key": "", "base_url": self.mock_b.base_url, "model": MODEL}
-            status, challenge = post_config(server, body, state["config_version"])
-            self.assertEqual((status, challenge.get("error_code")), (400, "endpointKeyConfirm"), challenge)
-            token = (challenge.get("error_params") or {}).get("confirmation_token")
-            self.assertTrue(token)
-            status, saved = post_config(
-                server, {**body, "endpoint_confirmation_token": token}, state["config_version"],
-            )
-            self.assertEqual(status, 200, saved)
-        text = dotenv.read_text(encoding="utf-8")
-        self.assertIn("SN_IMAGE_GEN_API_KEY=${R7_PROJECT_IMAGE_KEY}", text)
-        self.assertIn(self.mock_b.base_url, text)
-        self.reset_mocks(self.key_a, self.key_a)
-        with LiveStudio(
-            self.root, case, clean_env(**long_term), env_file=dotenv,
-        ) as restarted:
-            run_generation(restarted, "project-authorized")
-        counts = endpoint_requests(self.mock_a, self.mock_b)
-        self.assertEqual((counts["a"], counts["b"]), (0, 1), counts)
-        self.assertEqual(counts["b_auth_ok"], [True], counts)
-        self.assertEqual(counts["b_has_bearer"], [True], counts)
+    def test_authorized_endpoint_switch_survives_removing_process_override(self):
+        project_line = "SN_IMAGE_GEN_API_KEY=${R7_PROJECT_IMAGE_KEY}\n"
+        shared = {"SENSENOVA_API_KEY": self.key_a}
+        for label, key_line, retained, overrides, source in (
+            ("shared", "", shared, {}, "SENSENOVA_API_KEY"),
+            ("empty-override", "", shared, {"SN_IMAGE_GEN_API_KEY": ""}, "SENSENOVA_API_KEY"),
+            ("project", project_line, {"R7_PROJECT_IMAGE_KEY": self.key_a}, {}, "SN_IMAGE_GEN_API_KEY"),
+        ):
+            with self.subTest(source=label):
+                self.reset_mocks()
+                case = self.new_case_dir(label)
+                dotenv = write_env(
+                    case / ".env",
+                    f"{key_line}SN_IMAGE_GEN_BASE_URL={self.mock_a.base_url}\nSN_IMAGE_GEN_MODEL={MODEL}\n",
+                )
+                env = clean_env(**retained, **overrides, SN_IMAGE_GEN_BASE_URL=self.mock_b.base_url)
+                with LiveStudio(self.root, case, env, env_file=dotenv) as server:
+                    state = config_state(server)
+                    self.assertEqual(state["key_source"], source)
+                    body = {"api_key": "", "base_url": self.mock_b.base_url, "model": MODEL}
+                    status, challenge = post_config(server, body, state["config_version"])
+                    self.assertEqual((status, challenge.get("error_code")), (400, "endpointKeyConfirm"), challenge)
+                    token = challenge["error_params"]["confirmation_token"]
+                    self.assertTrue(token)
+                    status, saved = post_config(
+                        server, {**body, "endpoint_confirmation_token": token}, state["config_version"],
+                    )
+                    self.assertEqual(status, 200, saved)
+                text = dotenv.read_text(encoding="utf-8")
+                if key_line:
+                    self.assertIn(key_line, text)
+                self.assertIn(self.mock_b.base_url, text)
+                with LiveStudio(self.root, case, clean_env(**retained), env_file=dotenv) as restarted:
+                    self.assertEqual(config_state(restarted)["key_source"], source)
+                    run_generation(restarted, f"{label}-authorized")
+                counts = endpoint_requests(self.mock_a, self.mock_b)
+                self.assertEqual((counts["a"], counts["b"]), (0, 1), counts)
+                self.assertEqual(counts["b_auth_ok"], [True], counts)
+                self.assertEqual(counts["b_has_bearer"], [True], counts)
 
     def test_new_key_with_long_term_shared_key_switches_endpoint_without_confirmation(self):
         case = self.new_case_dir("new-key")
@@ -601,43 +584,6 @@ class RoundSevenLongLivedEnvironmentTests(unittest.TestCase):
         self.assertEqual((complete_counts["a"], complete_counts["b"]), (1, 0), complete_counts)
         self.assertEqual(complete_counts["a_auth_ok"], [True], complete_counts)
         self.assertEqual(complete_counts["a_has_bearer"], [True], complete_counts)
-
-    def test_empty_dedicated_override_with_long_term_shared_requires_confirm(self):
-        case = self.new_case_dir("empty-override")
-        dotenv = write_env(
-            case / ".env",
-            f"SN_IMAGE_GEN_BASE_URL={self.mock_a.base_url}\n"
-            f"SN_IMAGE_GEN_MODEL={MODEL}\n",
-        )
-        env = clean_env(
-            SENSENOVA_API_KEY=self.key_a,
-            SN_IMAGE_GEN_API_KEY="",
-            SN_IMAGE_GEN_BASE_URL=self.mock_b.base_url,
-        )
-        with LiveStudio(self.root, case, env, env_file=dotenv) as server:
-            state = config_state(server)
-            self.assertEqual(state["key_source"], "SENSENOVA_API_KEY")
-            body = {"api_key": "", "base_url": self.mock_b.base_url, "model": MODEL}
-            status, challenge = post_config(server, body, state["config_version"])
-            self.assertEqual((status, challenge.get("error_code")), (400, "endpointKeyConfirm"), challenge)
-            token = (challenge.get("error_params") or {}).get("confirmation_token")
-            self.assertTrue(token)
-            status, saved = post_config(
-                server, {**body, "endpoint_confirmation_token": token}, state["config_version"],
-            )
-            self.assertEqual(status, 200, saved)
-        self.assertIn(self.mock_b.base_url, dotenv.read_text(encoding="utf-8"))
-        self.reset_mocks(self.key_a, self.key_a)
-        with LiveStudio(
-            self.root, case, clean_env(SENSENOVA_API_KEY=self.key_a), env_file=dotenv,
-        ) as restarted:
-            restarted_state = config_state(restarted)
-            self.assertEqual(restarted_state["key_source"], "SENSENOVA_API_KEY")
-            run_generation(restarted, "empty-override-authorized")
-        counts = endpoint_requests(self.mock_a, self.mock_b)
-        self.assertEqual((counts["a"], counts["b"]), (0, 1), counts)
-        self.assertEqual(counts["b_auth_ok"], [True], counts)
-        self.assertEqual(counts["b_has_bearer"], [True], counts)
 
 
 class RoundEightCredentialSwitchTests(unittest.TestCase):
@@ -1193,16 +1139,19 @@ class RoundTenCrossEnvironmentCredentialTests(unittest.TestCase):
                     )
 
     def test_sample_one_full_delete_and_shared_only_controls(self):
-        case = self._dir("s1-full-delete")
-        dotenv = write_env(case / ".env", self._sample_one_text())
         body = {"api_key": self.key_b, "base_url": self.mock_b.base_url, "model": MODEL}
         for mode in ("http", "cli"):
-            subcase = self._dir(f"s1-delete-{mode}")
-            target = write_env(subcase / ".env", self._sample_one_text())
-            code, payload = self._save(mode, subcase, target, clean_env(), body)
-            self.assertEqual((code, payload.get("error_code")), (200 if mode == "http" else 0, None), payload)
-        counts = self._restart_and_count(dotenv, {}, "r10-s1-delete")
-        self.assertEqual((counts["a"], counts["b"], counts["b_auth_ok"]), (0, 1, [True]), counts)
+            with self.subTest(mode=mode):
+                case = self._dir(f"s1-delete-{mode}")
+                target = write_env(case / ".env", self._sample_one_text())
+                code, payload = self._save(mode, case, target, clean_env(), body)
+                self.assertEqual((code, payload.get("error_code")), (200 if mode == "http" else 0, None), payload)
+                # The shared key already has this value. A successful request alone cannot prove a write.
+                persisted = Configuration(target, environ=clean_env()).resolve()
+                self.assertEqual(persisted["key_source"], "SN_IMAGE_GEN_API_KEY")
+                self.assertEqual(persisted["api_key"], self.key_b)
+                counts = self._restart_and_count(target, {}, f"r10-s1-delete-{mode}")
+                self.assertEqual((counts["a"], counts["b"], counts["b_auth_ok"]), (0, 1, [True]), counts)
 
         shared_only = self._dir("s1-shared-only")
         target = write_env(shared_only / ".env", self._sample_one_text())

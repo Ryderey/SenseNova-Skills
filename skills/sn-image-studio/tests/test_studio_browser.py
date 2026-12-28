@@ -24,6 +24,7 @@ from support_fixtures import (
     find_chrome,
     http_json,
     png_bytes,
+    start_server_thread,
 )
 
 CATALOG_PROMPTS = json.loads((TESTS_DIR.parent / "assets" / "web" / "catalog-prompts.json").read_text(encoding="utf-8"))
@@ -471,7 +472,6 @@ class StudioBrowserTests(unittest.TestCase):
 
     def test_new_page_prompts_refresh_on_old_service_api_version(self):
         import http.server
-        import threading
         import urllib.parse
 
         web_dir = STUDIO_DIR / "assets" / "web"
@@ -514,8 +514,7 @@ class StudioBrowserTests(unittest.TestCase):
 
         old = http.server.ThreadingHTTPServer(("127.0.0.1", 0), OldService)
         old.daemon_threads = True
-        thread = threading.Thread(target=old.serve_forever, daemon=True)
-        thread.start()
+        thread = start_server_thread(old)
         try:
             self.browser.navigate(f"http://127.0.0.1:{old.server_port}/?lang=zh-CN")
             self.browser.wait_for(

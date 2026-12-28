@@ -277,28 +277,21 @@ class SetupReadyMarkerSafetyTests(unittest.TestCase):
                 host.setup_runtime(cache, node, base, python, 22)
         return ctx.exception
 
-    def test_lock_timeout_never_touches_ready_marker(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            host, cache, base, python, ready = self._make_cache_with_ready(Path(tmp))
-            host.__dict__["exclusive_lock_orig"] = host.exclusive_lock
-            expected = (ready.read_bytes(), ready.stat().st_mtime_ns)
-            exc = self._run_failing_setup(host, cache, base, python, "timeout")
-            self.assertIn("Timed out waiting for setup lock", str(exc))
-            self.assertEqual((ready.read_bytes(), ready.stat().st_mtime_ns), expected)
-            # Check existence BEFORE any non-blocking probe: probing a missing
-            # lock file must not raise from a child process.
-            lock = base.parent / f".{base.name}.setup.lock"
-            if lock.exists():
-                self.assertTrue(probe_lock_nonblocking(lock), "existing lock must be released")
-
-    def test_lock_open_failure_never_touches_ready_marker(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            host, cache, base, python, ready = self._make_cache_with_ready(Path(tmp))
-            host.__dict__["exclusive_lock_orig"] = host.exclusive_lock
-            expected = (ready.read_bytes(), ready.stat().st_mtime_ns)
-            exc = self._run_failing_setup(host, cache, base, python, "open-failed")
-            self.assertIn("cannot open lock file", str(exc))
-            self.assertEqual((ready.read_bytes(), ready.stat().st_mtime_ns), expected)
+    def test_lock_failure_never_touches_ready_marker(self):
+        for fault, message in (
+            ("timeout", "Timed out waiting for setup lock"),
+            ("open-failed", "cannot open lock file"),
+        ):
+            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp:
+                host, cache, base, python, ready = self._make_cache_with_ready(Path(tmp))
+                host.__dict__["exclusive_lock_orig"] = host.exclusive_lock
+                expected = (ready.read_bytes(), ready.stat().st_mtime_ns)
+                exc = self._run_failing_setup(host, cache, base, python, fault)
+                self.assertIn(message, str(exc))
+                self.assertEqual((ready.read_bytes(), ready.stat().st_mtime_ns), expected)
+                lock = base.parent / f".{base.name}.setup.lock"
+                if lock.exists():
+                    self.assertTrue(probe_lock_nonblocking(lock), "existing lock must be released")
 
     def test_waiter_marker_published_at_release_survives_setup_failure(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -489,8 +489,10 @@ class DistributionFileSetTests(unittest.TestCase):
 class InternalReferenceDetectionTests(unittest.TestCase):
     """Reference-target detection independent of local file existence."""
 
-    def test_existing_and_missing_targets_all_forms_are_flagged(self):
+    def test_internal_references_are_flagged(self):
         notes = _private_dir_name()
+        upper = notes.upper()
+        encoded = "." + "%" + "74mp"
         cases = [
             ("bare.md", f"see {notes}/handoff.md for details"),
             ("missing-target.md", f"see {notes}/does-not-exist-anywhere.md"),
@@ -504,47 +506,16 @@ class InternalReferenceDetectionTests(unittest.TestCase):
             ("anchor-and-query.md", f"[notes]({notes}/plan.md#section-1?raw=1)"),
             ("line-end-punctuation.md", f"read ({notes}/summary.md)."),
             ("absolute-path.md", f"D:/work/{notes}/notes.md"),
-        ]
-        for label, text in cases:
-            with self.subTest(label=label):
-                self.assertEqual(
-                    find_text_violations([(label, text)]),
-                    [(label, "internal-notes-ref")],
-                )
-
-    def test_round3_variant_file_uri_unicode_encoded_and_assignment_references(self):
-        notes = _private_dir_name()
-        upper = notes.upper()
-        percent = "." + "%" + "74mp"
-        cases = [
             ("case-variant.md", f"see {upper}/plan.md"),
             ("file-uri.md", f"open file:///C:/work/{notes}/plan.md"),
-            ("file-uri-encoded.md", f"open file:///C:/work/{percent}/plan.md"),
+            ("file-uri-encoded.md", f"open file:///C:/work/{encoded}/plan.md"),
             ("chinese-bare.md", f"详见 {notes}/计划.md。"),
-            ("bare-encoded.md", f"打开 {percent}/plan.md"),
+            ("bare-encoded.md", f"打开 {encoded}/plan.md"),
             ("assignment.md", f"path={upper}/notes.md"),
             ("assignment-space.md", f"path = {notes}/notes.md"),
             ("ref-title.md", f'[n]: <{notes}/plan.md> "Title"'),
-            ("nested-relative.md", f"[x](docs/../{notes}/deep/nested.md#part?raw=1)"),
+            ("normalized-relative.md", f"[x](docs/../{notes}/deep/nested.md#part?raw=1)"),
             ("inline-parens.md", f"([see]({notes}/plan.md))"),
-        ]
-        for label, text in cases:
-            with self.subTest(label=label):
-                self.assertEqual(find_text_violations([(label, text)]), [(label, "internal-notes-ref")])
-
-    def test_round3_public_urls_extensions_and_unrelated_file_uris_stay_clean(self):
-        notes = _private_dir_name()
-        entries = [
-            ("public.md", f"https://example.com/{notes}/guide.md and file:///etc/hosts"),
-            ("ext.md", "build-output.tmp, cache.tmp.bak, notes.TMP.txt and a .tmp folder name"),
-            ("generic.md", "Place temporary files in a git-ignored folder; see README.md."),
-        ]
-        self.assertEqual(find_text_violations(entries), [])
-
-    def test_review_chinese_adjacent_and_directory_links_detected_url_queries_clean(self):
-        notes = _private_dir_name()
-        encoded = "." + "%" + "74mp"
-        cases = [
             ("chinese-adjacent.md", f"详见{notes}/计划.md"),
             ("chinese-adjacent-encoded.md", f"详见{encoded}/计划.md"),
             ("chinese-adjacent-encoded-slash.md", f"详见{encoded}%2F计划.md"),
@@ -558,22 +529,6 @@ class InternalReferenceDetectionTests(unittest.TestCase):
         for label, text in cases:
             with self.subTest(label=label):
                 self.assertEqual(find_text_violations([(label, text)]), [(label, "internal-notes-ref")])
-        clean_entries = [
-            ("query.md", f"See https://example.com/search?q={notes}/notes and more."),
-            ("query-assignment.md", f"See https://example.com/search?path=foo&q={notes}/notes for details."),
-            ("url-assignment.md", f"url=https://example.com/search?path=foo&q={notes}/notes end"),
-            ("url-chinese-prefix.md", f"详见https://example.com/search?q={notes}/notes"),
-            ("url-encoded-query.md", f"url=https://example.com/search?q={encoded}/notes end"),
-            ("url-paren-query.md", f"See https://example.com/search?q=({notes}/b) end."),
-            ("url-paren-assignment.md", f"url=https://example.com/search?q=({notes}/b) end"),
-            ("url-paren-link.md", f"[detail](https://example.com/search?q=({notes}/b))"),
-            ("url-nested-paren.md", f"See https://example.com/?a=(({notes}/b)) end."),
-            ("url-nested-paren-link.md", f"[detail](https://example.com/?a=(({notes}/b)))"),
-            ("url-mixed-bracket-query.md", f"See https://example.com/?a=([{notes}/b]) end."),
-            ("url-mixed-bracket-link.md", f"[detail](https://example.com/?a=([{notes}/b]))"),
-            ("prose-dir.md", f"The private notes folder {notes}/ is ignored by git."),
-        ]
-        self.assertEqual(find_text_violations(clean_entries), [])
 
     def test_studio_lock_temp_and_legacy_names_are_gitignored(self):
         names = [
@@ -615,9 +570,26 @@ class InternalReferenceDetectionTests(unittest.TestCase):
             self.assertEqual(verbose.returncode, 0, f"{name} must be ignored in the working repo")
             self.assertIn(name, verbose.stdout)
 
-    def test_public_docs_temp_extensions_urls_and_scanner_self_are_clean(self):
+    def test_public_references_and_scanner_are_clean(self):
         notes = _private_dir_name()
+        encoded = "." + "%" + "74mp"
         entries = [
+            ("public.md", f"https://example.com/{notes}/guide.md and file:///etc/hosts"),
+            ("ext.md", "build-output.tmp, cache.tmp.bak, notes.TMP.txt and a .tmp folder name"),
+            ("generic.md", "Place temporary files in a git-ignored folder; see README.md."),
+            ("query.md", f"See https://example.com/search?q={notes}/notes and more."),
+            ("query-assignment.md", f"See https://example.com/search?path=foo&q={notes}/notes for details."),
+            ("url-assignment.md", f"url=https://example.com/search?path=foo&q={notes}/notes end"),
+            ("url-chinese-prefix.md", f"详见https://example.com/search?q={notes}/notes"),
+            ("url-encoded-query.md", f"url=https://example.com/search?q={encoded}/notes end"),
+            ("url-paren-query.md", f"See https://example.com/search?q=({notes}/b) end."),
+            ("url-paren-assignment.md", f"url=https://example.com/search?q=({notes}/b) end"),
+            ("url-paren-link.md", f"[detail](https://example.com/search?q=({notes}/b))"),
+            ("url-nested-paren.md", f"See https://example.com/?a=(({notes}/b)) end."),
+            ("url-nested-paren-link.md", f"[detail](https://example.com/?a=(({notes}/b)))"),
+            ("url-mixed-bracket-query.md", f"See https://example.com/?a=([{notes}/b]) end."),
+            ("url-mixed-bracket-link.md", f"[detail](https://example.com/?a=([{notes}/b]))"),
+            ("prose-dir.md", f"The private notes folder {notes}/ is ignored by git."),
             ("docs/public.md", "See INSTALL.md and https://example.com/guide for setup."),
             ("docs/usage.md", "Scratch files use the .tmp extension, e.g. build-output.tmp or cache.tmp.bak."),
             ("docs/urls.md", f"Download https://example.com/{notes}/plan.md or ftp://host/{notes}/x."),
@@ -626,7 +598,9 @@ class InternalReferenceDetectionTests(unittest.TestCase):
             ("docs/generic.md", "Clone into C:\\Users\\<you>\\repos\\demo or /path/to/demo."),
             ("docs/readme.md", f"Temporary exports live under build/ and end with .tmp, never under {notes} alone."),
         ]
-        self.assertEqual(find_text_violations(entries), [])
+        for label, text in entries:
+            with self.subTest(label=label):
+                self.assertEqual(find_text_violations([(label, text)]), [])
         # The scanner source itself must stay clean under its own rules.
         scanner_text = _read_as_text(Path(__file__))[0]
         self.assertIsNotNone(scanner_text)
